@@ -4,10 +4,9 @@ import {
   ArrowRight,
   ArrowRightLeft,
   CalendarDays,
+  TrainFront,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   MapPin,
   Minus,
   Plus,
@@ -15,14 +14,19 @@ import {
   X,
 } from "lucide-react";
 import {
-  addDays,
   prettyDate,
   searchErrors,
   Search,
   station,
   stations,
-  today,
 } from "@/lib/booking";
+import {
+  escapeRegex,
+  PublicStation,
+  STATION_LIMIT,
+} from "@/lib/station-search";
+import TravelCalendar from "./travel-calendar";
+import { selectCalendarDate } from "@/lib/calendar-range";
 type Props = {
   value: Search;
   onChange: (s: Search) => void;
@@ -42,8 +46,50 @@ export default function SearchForm({
   const [guided, setGuided] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [month, setMonth] = useState(s.date.slice(0, 7));
-  const [preview, setPreview] = useState("");
+  const [calendarSession, setCalendarSession] = useState(0);
   const [active, setActive] = useState(0);
+  const [options, setOptions] = useState<PublicStation[]>([]);
+  const [stationStatus, setStationStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [stationProvider, setStationProvider] = useState("");
+  const [retry, setRetry] = useState(0);
+  const requestSequence = useRef(0);
+  useEffect(() => {
+    if (open !== "from" && open !== "to") return;
+    const controller = new AbortController();
+    const sequence = ++requestSequence.current;
+    const timer = setTimeout(async () => {
+      try {
+        // Prototype build: search the bundled demo stations, no database.
+        const matcher = new RegExp(escapeRegex(query.trim()), "i");
+        const data = {
+          provider: "demo" as const,
+          stations: stations
+            .filter((v) => matcher.test(`${v.name} ${v.city} ${v.id}`))
+            .slice(0, STATION_LIMIT)
+            .map((v) => ({ id: v.id, name: v.name, city: v.city })),
+        };
+        if (sequence !== requestSequence.current || controller.signal.aborted)
+          return;
+        setOptions(data.stations);
+        setStationProvider(data.provider);
+        setStationStatus("ready");
+      } catch {
+        if (
+          !controller.signal.aborted &&
+          sequence === requestSequence.current
+        ) {
+          setOptions([]);
+          setStationStatus("error");
+        }
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, open, retry]);
   const root = useRef<HTMLFormElement>(null);
   const origin = useRef<HTMLButtonElement | null>(null);
   const stationInput = useRef<HTMLInputElement>(null);
@@ -61,7 +107,7 @@ export default function SearchForm({
     if (open === "from" || open === "to") stationInput.current?.focus();
     else if (open === "depart" || open === "return")
       root.current
-        ?.querySelector<HTMLButtonElement>("[data-day]:not(:disabled)")
+        ?.querySelector<HTMLHeadingElement>("[data-calendar-heading]")
         ?.focus();
     else if (open === "passengers")
       root.current
@@ -72,29 +118,48 @@ export default function SearchForm({
   }, [open]);
   useEffect(() => {
     const down = (e: PointerEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) {
+      const target = e.target as Element;
+      const calendarOutside =
+        (open === "depart" || open === "return") &&
+        !target.closest(".date-fields, .calendar-pop");
+      if (root.current && (!root.current.contains(target) || calendarOutside)) {
         setOpen("");
         setGuided(false);
       }
     };
     document.addEventListener("pointerdown", down);
     return () => document.removeEventListener("pointerdown", down);
-  }, []);
+  }, [open]);
   const show = (name: string, el: HTMLButtonElement) => {
     origin.current = el;
+    setOptions([]);
+    setStationStatus("loading");
     setQuery("");
     setActive(0);
-    setOpen(open === name ? "" : name);
+    if (name === "depart" || name === "return") {
+      setCalendarSession((v) => v + 1);
+      setOpen(name);
+      if (name === "return") patch({ trip: "return" });
+    } else setOpen(open === name ? "" : name);
     setGuided(name === "from" && !s.from);
   };
-  const options = stations.filter((v) =>
-    `${v.name} ${v.city} ${v.code}`.toLowerCase().includes(query.toLowerCase()),
-  );
   const selectStation = (id: string) => {
+    if (stationStatus !== "ready") return;
+    const selected = options.find((option) => option.id === id);
+    if (!selected) return;
     const name = open;
-    patch({ [name]: id });
+    patch({
+      [name]: id,
+      stationNames: Object.fromEntries(
+        [...new Set([s.from, s.to, id])]
+          .filter(Boolean)
+          .map((key) => [key, key === id ? selected.name : station(key, s)]),
+      ),
+    });
     if (guided && name === "from") {
       setOpen("to");
+      setOptions([]);
+      setStationStatus("loading");
       setQuery("");
       setActive(0);
     } else if (guided && name === "to") {
@@ -102,65 +167,25 @@ export default function SearchForm({
       setMonth(s.date.slice(0, 7));
       queueMicrotask(() =>
         root.current
-          ?.querySelector<HTMLButtonElement>("[data-day]:not(:disabled)")
+          ?.querySelector<HTMLHeadingElement>("[data-calendar-heading]")
           ?.focus(),
       );
     } else close();
   };
   const chooseDate = (date: string) => {
+    const next = selectCalendarDate(
+      s,
+      open === "depart" ? "depart" : "return",
+      date,
+    );
+    if (!next) return;
+    patch(next);
     if (open === "depart") {
-      const invalidReturn = s.trip === "return" && s.returnDate < date;
-      const needsReturnChoice =
-        guided || s.trip === "undecided" || invalidReturn;
-      patch({
-        date,
-        returnDate: invalidReturn ? "" : s.returnDate,
-        trip: invalidReturn ? "undecided" : s.trip,
-      });
-      if (needsReturnChoice) setOpen("return");
+      if (s.trip !== "oneway") setOpen("return");
       else close();
-      setPreview("");
-    } else {
-      patch({ returnDate: date, trip: "return" });
-      if (guided) setOpen("passengers");
-      else close();
-      setGuided(false);
     }
+    setGuided(false);
   };
-  const dateKey = (e: React.KeyboardEvent<HTMLButtonElement>, date: string) => {
-    const offsets: Record<string, number> = {
-      ArrowLeft: -1,
-      ArrowRight: 1,
-      ArrowUp: -7,
-      ArrowDown: 7,
-      Home: -(new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7,
-      End: 6 - ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7),
-    };
-    if (e.key in offsets) {
-      e.preventDefault();
-      const next = addDays(date, offsets[e.key]);
-      if (next < today() || (open === "return" && next < s.date)) return;
-      const el = root.current?.querySelector<HTMLButtonElement>(
-        `[data-day="${next}"]`,
-      );
-      if (el && !el.disabled && el.getClientRects().length > 0) el.focus();
-      else {
-        setMonth(next.slice(0, 7));
-        setTimeout(
-          () =>
-            root.current
-              ?.querySelector<HTMLButtonElement>(`[data-day="${next}"]`)
-              ?.focus(),
-          0,
-        );
-      }
-    }
-  };
-  const months = [0, 1].map((offset) => {
-    const d = new Date(`${month}-01T12:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() + offset);
-    return d;
-  });
   return (
     <form
       ref={root}
@@ -191,7 +216,7 @@ export default function SearchForm({
       {!compact && (
         <div className="search-title">
           <span>
-            <span className="tiny-train">▰</span> Book a train
+            <TrainFront size={21} /> Book train tickets
           </span>
           <span className="subtle">Your next journey starts here</span>
         </div>
@@ -215,7 +240,7 @@ export default function SearchForm({
                 </small>
                 <strong className={!s[field] ? "placeholder" : ""}>
                   {s[field]
-                    ? station(s[field])
+                    ? station(s[field], s)
                     : i === 0
                       ? "Where from?"
                       : "Where to?"}
@@ -252,12 +277,23 @@ export default function SearchForm({
           <button
             type="button"
             className="return-field"
+            aria-label={
+              s.trip === "return"
+                ? undefined
+                : "Returning: one way. Choose to add a return date"
+            }
             onClick={(e) => show("return", e.currentTarget)}
           >
             <small>Returning</small>
-            <strong className={!s.returnDate ? "placeholder" : ""}>
+            <strong
+              className={
+                !s.returnDate && s.trip === "return" ? "placeholder" : ""
+              }
+            >
               {s.returnDate ? (
                 prettyDate(s.returnDate).replace(/ 20\d\d/, "")
+              ) : s.trip !== "return" ? (
+                "One way"
               ) : (
                 <>
                   <Plus size={14} /> Add return
@@ -330,12 +366,16 @@ export default function SearchForm({
             aria-controls="station-list"
             aria-expanded="true"
             aria-activedescendant={
-              options[active] ? `station-${options[active].id}` : undefined
+              stationStatus === "ready" && options[active]
+                ? `station-${options[active].id}`
+                : undefined
             }
             placeholder="Search city or station"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setOptions([]);
+              setStationStatus("loading");
               setActive(0);
             }}
             onKeyDown={(e) => {
@@ -347,13 +387,43 @@ export default function SearchForm({
                     Math.max(1, options.length),
                 );
               }
-              if (e.key === "Enter" && options[active]) {
+              if (e.key === "Enter") {
                 e.preventDefault();
-                selectStation(options[active].id);
+                if (options[active]) selectStation(options[active].id);
               }
             }}
           />
-          <ul id="station-list" role="listbox" aria-label="Stations">
+          <p className="subtle" role="status">
+            {stationProvider === "demo"
+              ? "Demo station fixtures"
+              : stationProvider === "mongodb"
+                ? "Station catalogue"
+                : ""}
+          </p>
+          {stationStatus === "loading" && (
+            <p role="status">Finding stations…</p>
+          )}
+          {stationStatus === "error" && (
+            <div role="alert">
+              <p>Station search is unavailable. Please try again.</p>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => {
+                  setStationStatus("loading");
+                  setRetry((v) => v + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          <ul
+            aria-busy={stationStatus === "loading"}
+            id="station-list"
+            role="listbox"
+            aria-label="Stations"
+          >
             {options.map((v, i) => (
               <li
                 id={`station-${v.id}`}
@@ -370,13 +440,13 @@ export default function SearchForm({
                   <MapPin size={17} />
                   <span>
                     <b>{v.name}</b>
-                    <small>{v.city}, Pakistan</small>
+                    {v.city && <small>{v.city}, Pakistan</small>}
                   </span>
                   <span className="station-code">{v.code}</span>
                 </button>
               </li>
             ))}
-            {!options.length && (
+            {stationStatus === "ready" && !options.length && (
               <li className="empty-option" role="status">
                 No stations found. Try a city such as Lahore.
               </li>
@@ -385,142 +455,30 @@ export default function SearchForm({
         </div>
       )}
       {(open === "depart" || open === "return") && (
-        <div
-          className="popover calendar-pop"
-          aria-label={
-            open === "depart" ? "Choose departure date" : "Choose return date"
-          }
-        >
-          <div className="popover-heading">
-            <div>
-              <small className="eyebrow">PLAN YOUR JOURNEY</small>
-              <h3>
-                {open === "depart"
-                  ? "Choose your departure date"
-                  : "When would you like to return?"}
-              </h3>
-            </div>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                patch({ trip: "oneway", returnDate: "" });
-                if (guided) setOpen("passengers");
-                else close();
-                setGuided(false);
-              }}
-            >
-              <Check size={16} /> One Way
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Close calendar"
-              onClick={close}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <div className="calendar-context">
-            {station(s.from)} <ArrowRight size={14} /> {station(s.to)}{" "}
-            <span>
-              {prettyDate(s.date)}
-              {s.returnDate ? ` – ${prettyDate(s.returnDate)}` : ""}
-            </span>
-          </div>
-          <div className="month-nav">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Previous month"
-              disabled={month <= today().slice(0, 7)}
-              onClick={() => {
-                const d = new Date(`${month}-01T12:00:00Z`);
-                d.setUTCMonth(d.getUTCMonth() - 1);
-                setMonth(d.toISOString().slice(0, 7));
-              }}
-            >
-              <ChevronLeft size={20} />
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Next month"
-              onClick={() => {
-                const d = new Date(`${month}-01T12:00:00Z`);
-                d.setUTCMonth(d.getUTCMonth() + 1);
-                setMonth(d.toISOString().slice(0, 7));
-              }}
-            >
-              <ChevronRight size={20} />
-            </button>
-          </div>
-          <div className="months">
-            {months.map((d, mi) => {
-              const y = d.getUTCFullYear(),
-                m = d.getUTCMonth();
-              const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(),
-                offset = (d.getUTCDay() + 6) % 7;
-              return (
-                <section className={`month month-${mi}`} key={mi}>
-                  <h4>
-                    {d.toLocaleDateString("en-GB", {
-                      month: "long",
-                      year: "numeric",
-                      timeZone: "UTC",
-                    })}
-                  </h4>
-                  <div className="days">
-                    {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((v) => (
-                      <small key={v}>{v}</small>
-                    ))}
-                    {Array.from({ length: offset }, (_, i) => (
-                      <span key={`blank${i}`} />
-                    ))}
-                    {Array.from({ length: days }, (_, i) => {
-                      const date = `${y}-${String(m + 1).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`;
-                      const disabled =
-                        date < today() || (open === "return" && date < s.date);
-                      const end = preview || s.returnDate;
-                      return (
-                        <button
-                          type="button"
-                          data-day={date}
-                          key={date}
-                          disabled={disabled}
-                          aria-label={`${prettyDate(date)}${date === s.date ? ", departure selected" : ""}${date === s.returnDate ? ", return selected" : ""}`}
-                          aria-pressed={
-                            date === s.date || date === s.returnDate
-                          }
-                          className={`day ${date === s.date ? "range-start endpoint" : ""} ${date === s.returnDate ? "range-end endpoint" : ""} ${end && date > s.date && date < end ? "in-range" : ""}`}
-                          onMouseEnter={() => {
-                            if (open === "return" && !disabled)
-                              setPreview(date);
-                          }}
-                          onMouseLeave={() => setPreview("")}
-                          onFocus={() => {
-                            if (open === "return" && !disabled)
-                              setPreview(date);
-                          }}
-                          onBlur={() => setPreview("")}
-                          onKeyDown={(e) => dateKey(e, date)}
-                          onClick={() => chooseDate(date)}
-                        >
-                          {i + 1}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-          <div className="calendar-foot">
-            {open === "depart"
-              ? "Select a date to continue to return selection."
-              : "Select a return date, or choose One Way above."}
-          </div>
-        </div>
+        <TravelCalendar
+          key={calendarSession}
+          value={s}
+          field={open}
+          month={month}
+          onMonth={setMonth}
+          onSelect={chooseDate}
+          onRange={(range) => {
+            patch({ ...range, trip: "return" });
+            setOpen("return");
+            setGuided(false);
+          }}
+          onEditReturn={() => setOpen("return")}
+          onClose={close}
+          onOneWay={() => {
+            patch({ trip: "oneway", returnDate: "" });
+            // Stay open on the departure date; nothing is left to pick on return.
+            if (open === "return") close();
+          }}
+          onRoundTrip={() => {
+            patch({ trip: "return" });
+            setOpen("return");
+          }}
+        />
       )}
       {open === "passengers" && (
         <div className="popover passengers-pop">
@@ -574,7 +532,7 @@ export default function SearchForm({
               </button>
             </div>
           ))}
-          <small className="subtle">Up to 6 travellers in this demo.</small>
+          <small className="subtle">Up to 6 travellers per booking.</small>
           <button
             type="button"
             className="button primary full"

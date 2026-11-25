@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import JourneyMap from "./journey-map";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -9,33 +9,36 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
-  ChevronRight,
   Clock,
   Info,
-  Leaf,
   LockKeyhole,
-  MapPin,
   Plus,
   Printer,
   ShieldCheck,
-  Ticket,
   TrainFront,
   Trash2,
   Users,
   X,
 } from "lucide-react";
 import SearchForm from "./search-form";
-import TrainArt from "./train-art";
+import Link from "next/link";
+import TicketPrint, { printTicketDocument } from "./ticket-print";
+import VerifiedSeatSelection, { CoachClassChoices } from "./coach-booking";
+import { destinationDraft, editedSearchDraft } from "@/lib/home-selection";
 import {
   allocationIsTogether,
   availableSeats,
   Booking,
   changeLeg,
   chooseSeat,
-  classes,
+  className,
+  seatLabel,
+  seatDescription,
   earliestStep,
   fare,
   freshBooking,
+  Gender,
+  genderOptions,
   Leg,
   money,
   Passenger,
@@ -43,14 +46,15 @@ import {
   prettyDate,
   pricing,
   recommend,
+  Scenario,
   restore,
   returnValid,
-  Scenario,
   Search,
   seatKey,
   Seat,
   seatsComplete,
   station,
+  stations,
   trains,
   Train,
   unavailable,
@@ -78,7 +82,13 @@ const labels = [
 ];
 const href = (n: number) => (n === 0 ? "/" : `/booking/${steps[n]}`);
 const key = "designify-draft-v1";
-export default function BookingApp({ step }: { step: string }) {
+export default function BookingApp({
+  step,
+  initialBooking,
+}: {
+  step: string;
+  initialBooking?: Booking;
+}) {
   const router = useRouter();
   const index = steps.indexOf(step);
   const [b, setB] = useState<Booking | null>(null);
@@ -90,6 +100,8 @@ export default function BookingApp({ step }: { step: string }) {
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("departure");
   const [selected, setSelected] = useState<Train | null>(null);
+  // D6 change 4 (D5B rec. 4): set when the user comes from review via "Edit train".
+  const [editing, setEditing] = useState(false);
   const [details, setDetails] = useState("");
   const [activePid, setActivePid] = useState("");
   const [coach, setCoach] = useState("A");
@@ -102,8 +114,6 @@ export default function BookingApp({ step }: { step: string }) {
   const paymentRef = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const seatTrigger = useRef<HTMLButtonElement | null>(null);
-  const errorAlert = useRef<HTMLDivElement>(null);
-  const focusSeatError = useRef(false);
   const guardedStep = useRef("");
   const hydratedStep = useRef("");
   useEffect(() => {
@@ -116,6 +126,48 @@ export default function BookingApp({ step }: { step: string }) {
       sessionStorage.removeItem("designify-recovery");
       const raw = sessionStorage.getItem(key);
       if (raw) next = restore(raw);
+      if (initialBooking) next = initialBooking;
+      // D6 change 1: older drafts without a trip type now default to one way.
+      if (next.search.trip === "undecided")
+        next = { ...next, search: { ...next.search, trip: "oneway" } };
+      if (next.recoveryNotice) message = next.recoveryNotice;
+      if (
+        next.status === "draft" &&
+        next.legs.some((l) => l.classId && !l.offer)
+      ) {
+        const staleLegs = next.legs
+          .filter((l) => l.classId && !l.offer)
+          .map((l) => l.id);
+        next = {
+          ...next,
+          legs: next.legs.map((l) =>
+            staleLegs.includes(l.id) ? { ...l, classId: "" } : l,
+          ),
+          assignments: Object.fromEntries(
+            Object.entries(next.assignments).filter(
+              ([k]) =>
+                !staleLegs.includes(k.split(":")[0] as "outbound" | "return"),
+            ),
+          ),
+          suggested: Object.fromEntries(
+            Object.entries(next.suggested).filter(
+              ([k]) =>
+                !staleLegs.includes(k.split(":")[0] as "outbound" | "return"),
+            ),
+          ),
+        };
+        message =
+          "Your earlier draft used a legacy seat layout. Choose a class and places again for the updated coach maps. Your trains, travellers and contact details are saved.";
+      }
+      if (step === "search") {
+        const destination = new URLSearchParams(window.location.search).get(
+          "destination",
+        );
+        if (destination && stations.some((s) => s.id === destination)) {
+          next = destinationDraft(next, destination);
+          message = `${station(destination)} selected as your destination. Choose your departure and check your travel dates.`;
+        }
+      }
     } catch {
       message =
         "Your saved draft could not be restored. Please start a new booking.";
@@ -125,15 +177,33 @@ export default function BookingApp({ step }: { step: string }) {
         /* Storage can be unavailable in private browser policies. */
       }
     }
-    if (step === "seats" && earliestStep(next) >= 4 && !next.conflictHandled)
+    if (
+      step === "seats" &&
+      earliestStep(next) >= 4 &&
+      !next.conflictHandled &&
+      !next.legs.some((l) => l.offer)
+    )
       next = recommend(next);
+    const editLeg =
+      step === "trains"
+        ? new URLSearchParams(window.location.search).get("edit")
+        : null;
+    const editingLeg = next.legs.find((l) => l.id === editLeg);
     queueMicrotask(() => {
+      setEditing(!!editingLeg);
+      if (editingLeg) {
+        setLegId(editingLeg.id);
+        setSelected(editingLeg.train);
+        setNotice(
+          "You are changing your train. Your current train is selected; keep it to return to review with all your choices unchanged.",
+        );
+      }
       setB(next);
-      setNotice(message);
+      if (!editingLeg) setNotice(message);
       setActivePid(next.passengers[0]?.id ?? "");
       setVoucher(next.voucher);
     });
-  }, [step]);
+  }, [step, initialBooking]);
   useEffect(() => {
     if (b) {
       try {
@@ -172,21 +242,33 @@ export default function BookingApp({ step }: { step: string }) {
       router.replace(href(earliest));
       return;
     }
-    document.title = `${labels[index]} | Designify`;
+    document.title = `${labels[index]} | Pakistan Railways`;
   }, [b, index, router, step]);
   useEffect(() => {
     if (candidate) {
       dialog.current?.showModal();
     } else if (dialog.current?.open) {
       dialog.current.close();
-      (focusSeatError.current
-        ? errorAlert.current
-        : seatTrigger.current
-      )?.focus();
-      focusSeatError.current = false;
+      seatTrigger.current?.focus();
     }
   }, [candidate]);
   const ready = !!b;
+  const focusedBookingHash = useRef(false);
+  useEffect(() => {
+    if (
+      step === "search" &&
+      ready &&
+      !focusedBookingHash.current &&
+      window.location.hash === "#booking"
+    ) {
+      focusedBookingHash.current = true;
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLButtonElement>('#booking [data-field="from"]')
+          ?.focus({ preventScroll: true }),
+      );
+    }
+  }, [ready, step]);
   useEffect(() => {
     if (ready) heading.current?.focus();
   }, [ready, step]);
@@ -205,7 +287,7 @@ export default function BookingApp({ step }: { step: string }) {
   };
   const updateSearch = (search: Search) => {
     if (!b) return;
-    save({ ...b, search });
+    save(editedSearchDraft(b, search));
     setSelected(null);
   };
   const search = async () => {
@@ -259,10 +341,16 @@ export default function BookingApp({ step }: { step: string }) {
   const selectTrain = () => {
     if (!b || !selected) return;
     const existing = b.legs.find((l) => l.id === legId);
+    const sameTrain =
+      existing?.train.id === selected.id &&
+      existing.train.date === selected.date &&
+      existing.train.from === selected.from &&
+      existing.train.to === selected.to;
     let next = changeLeg(b, {
       id: legId,
       train: selected,
-      classId: existing?.train.id === selected.id ? existing.classId : "",
+      classId: sameTrain ? existing!.classId : "",
+      ...(sameTrain && existing?.offer ? { offer: existing.offer } : {}),
     });
     if (legId === "outbound") {
       const r = next.legs.find((l) => l.id === "return");
@@ -284,9 +372,21 @@ export default function BookingApp({ step }: { step: string }) {
     }
     save(next);
     setSelected(null);
+    // D6 change 4: same train chosen while editing → straight back to review.
+    if (editing && sameTrain && earliestStep(next) >= 5) {
+      setEditing(false);
+      goWith(next, 5);
+      return;
+    }
+    if (editing) setEditing(false);
     if (b.search.trip === "return" && legId === "outbound") {
       setLegId("return");
       setNotice("Outbound train saved. Now choose your return train.");
+      // D6 change 2: move the user to the top so the new step is seen.
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        heading.current?.focus({ preventScroll: true });
+      });
     } else goWith(next, 2);
   };
   const goWith = (next: Booking, n: number) => {
@@ -309,6 +409,24 @@ export default function BookingApp({ step }: { step: string }) {
   };
   const validateSeats = () => {
     if (!b) return;
+    if (b.scenario === "seat-conflict" && !b.conflictHandled) {
+      const assignments = { ...b.assignments };
+      const pid = b.passengers[0].id;
+      const lost = assignments[seatKey("outbound", pid)];
+      delete assignments[seatKey("outbound", pid)];
+      save({
+        ...b,
+        assignments,
+        conflictHandled: true,
+        conflict: lost ? { legId: "outbound", seat: lost } : undefined,
+      });
+      setLegId("outbound");
+      setActivePid(pid);
+      setError(
+        `${b.passengers[0].name}’s outbound seat just became unavailable. Choose a replacement; your group’s other seats are retained.`,
+      );
+      return;
+    }
     if (!seatsComplete(b)) {
       setError(
         "Choose a seat for every traveller on both legs before continuing.",
@@ -336,26 +454,72 @@ export default function BookingApp({ step }: { step: string }) {
       paymentRef.current = false;
       return;
     }
-    const next = {
+    save({
       ...b,
       status: "paid" as const,
       reference:
         b.reference || `DFY-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-    };
-    save(next);
+    });
     setBusy(false);
+    paymentRef.current = false;
     router.push(href(7));
   };
   const reset = () => {
     if (
       window.confirm(
-        "Start a new booking? This will clear the current demo booking.",
+        "Start a new booking? This will clear the current booking.",
       )
     ) {
       save(freshBooking());
       router.push("/");
     }
   };
+  useEffect(() => {
+    if (step !== "search") return;
+    const selectDestination = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (!stations.some((station) => station.id === id)) return;
+      setB((current) => (current ? destinationDraft(current, id) : current));
+      setNotice(
+        `${station(id)} selected as your destination. Your dates and passenger counts are unchanged.`,
+      );
+      if (b?.search.from === id)
+        setError(
+          "Your departure matches this destination. Choose a different departure station.",
+        );
+      else setError("");
+    };
+    window.addEventListener("railway:destination", selectDestination);
+    return () =>
+      window.removeEventListener("railway:destination", selectDestination);
+  }, [step, b?.search.from]);
+  if (index === 0)
+    return (
+      <div className="home-booking-widget">
+        {notice && (
+          <p className="destination-notice" role="status">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        {b ? (
+          <SearchForm
+            value={b.search}
+            onChange={updateSearch}
+            onSearch={search}
+            busy={busy}
+          />
+        ) : (
+          <div className="booking-loading" role="status">
+            Getting your journey ready…
+          </div>
+        )}
+      </div>
+    );
   if (!b)
     return (
       <div className="loading-shell">
@@ -389,41 +553,6 @@ export default function BookingApp({ step }: { step: string }) {
   if (b.scenario === "empty") options = [];
   return (
     <>
-      <a className="skip-link" href="#main-content">
-        Skip to main content
-      </a>
-      <header className="site-header">
-        <div className="header-inner">
-          <Link href="/" className="brand" aria-label="Designify home">
-            <span className="brand-symbol">
-              <TrainFront size={23} />
-            </span>
-            <span>
-              designify<span className="brand-dot">.</span>
-              <small>A BETTER WAY TO JOURNEY</small>
-            </span>
-          </Link>
-          <nav aria-label="Main navigation">
-            <Link className={index === 0 ? "nav-active" : ""} href="/">
-              Book a journey
-            </Link>
-            <Link href="/part-a/index.html">Wireframe</Link>
-            <Link href="/demo">
-              Demo guide <ChevronRight size={14} />
-            </Link>
-          </nav>
-          <span className="country">
-            PK <span /> Pakistan
-          </span>
-        </div>
-      </header>
-      <div className="demo-strip">
-        <Info size={14} />
-        <span>
-          A little preview of a better journey. Demo bookings only — no real
-          tickets or charges.
-        </span>
-      </div>
       {index > 0 && (
         <div className="progress-wrap">
           <ol className="progress" aria-label="Booking progress">
@@ -466,117 +595,10 @@ export default function BookingApp({ step }: { step: string }) {
           </div>
         )}
         {error && (
-          <div
-            className="alert error"
-            role="alert"
-            tabIndex={-1}
-            ref={errorAlert}
-          >
+          <div className="alert error" role="alert" tabIndex={-1}>
             <Info size={18} />
             <span>{error}</span>
           </div>
-        )}
-        {index === 0 && (
-          <>
-            <section className="hero">
-              <div className="hero-copy">
-                <span className="eyebrow">
-                  <span className="green-line" /> THE JOURNEY IS PART OF THE
-                  STORY
-                </span>
-                <h1 ref={heading} tabIndex={-1}>
-                  Good journeys.
-                  <br />
-                  <span>Great company.</span>
-                </h1>
-                <p>
-                  Across cities. Closer to your people.
-                  <br />
-                  Find your train, pick your seats, and travel together.
-                </p>
-                <div className="hero-note">
-                  <span>
-                    <Check size={14} /> Your seats, your choice
-                  </span>
-                  <span>
-                    <Check size={14} /> Simple from start to finish
-                  </span>
-                </div>
-              </div>
-              <div className="hero-art">
-                <span className="art-caption">
-                  A NEW PERSPECTIVE ON RAIL TRAVEL
-                </span>
-                <TrainArt />
-                <span className="art-tag">
-                  <MapPin size={14} /> A little closer to wherever you belong.
-                </span>
-                <span className="art-index">01 / EXPLORE PAKISTAN</span>
-              </div>
-            </section>
-            <SearchForm
-              value={b.search}
-              onChange={updateSearch}
-              onSearch={search}
-              busy={busy}
-            />
-            <div className="trust-row">
-              <span>
-                <ShieldCheck size={16} /> Clear fares, no surprises
-              </span>
-              <span>
-                <Armchair size={16} /> Choose seats together
-              </span>
-              <span>
-                <Ticket size={16} /> All your journey details in one place
-              </span>
-            </div>
-            <section className="how-section">
-              <div className="section-intro">
-                <div>
-                  <span className="eyebrow">LESS PLANNING. MORE GOING.</span>
-                  <h2>A smoother journey, from the first click.</h2>
-                </div>
-                <p>Thoughtfully designed around the way you travel.</p>
-              </div>
-              <div className="how-grid">
-                {[
-                  {
-                    icon: TrainFront,
-                    title: "Find your way",
-                    text: "Compare departures and fares in one clear view. Find the train that fits your day.",
-                  },
-                  {
-                    icon: Users,
-                    title: "Bring your people",
-                    text: "One booking for the whole group. Keep everyone’s details together from the start.",
-                  },
-                  {
-                    icon: Armchair,
-                    title: "Make yourself comfortable",
-                    text: "See your seats before you go. Keep our suggestions or choose your own.",
-                  },
-                ].map((v, i) => (
-                  <article key={v.title}>
-                    <span className="how-icon">
-                      <v.icon size={22} />
-                    </span>
-                    <span className="how-number">0{i + 1}</span>
-                    <h3>{v.title}</h3>
-                    <p>{v.text}</p>
-                  </article>
-                ))}
-              </div>
-            </section>
-            <div className="home-bottom">
-              <Leaf size={19} />
-              <p>
-                A different pace. A different perspective.{" "}
-                <b>Rediscover the joy of the journey.</b>
-              </p>
-              <span>DESIGNED FOR PEOPLE, TOGETHER.</span>
-            </div>
-          </>
         )}
         {index > 0 && index < 7 && (
           <div className="page-heading">
@@ -586,7 +608,12 @@ export default function BookingApp({ step }: { step: string }) {
                 {
                   [
                     "",
-                    "Find your train",
+                    // D6 change 2 (D5B rec. 2): name the leg being chosen.
+                    b.search.trip === "return"
+                      ? legId === "return"
+                        ? "Choose your return train"
+                        : "Choose your outbound train"
+                      : "Find your train",
                     "A little comfort goes a long way.",
                     "Who’s coming along?",
                     "A place for everyone.",
@@ -599,12 +626,16 @@ export default function BookingApp({ step }: { step: string }) {
                 {
                   [
                     "",
-                    "Choose a departure that works for you. All schedules and fares are fictional.",
-                    "Compare your options. These classes and benefits are illustrative.",
-                    "Use fictional details in this prototype. Your group stays together in one booking.",
-                    "We’ve selected suggested seats for your group. You can change them.",
+                    b.search.trip === "return"
+                      ? legId === "return"
+                        ? `Step 2 of 2: trains from ${station(b.search.to, b.search)} back to ${station(b.search.from, b.search)}. Sample schedules and fares are shown.`
+                        : `Step 1 of 2: trains from ${station(b.search.from, b.search)} to ${station(b.search.to, b.search)}.${editing ? "" : " You will choose your return train next."}`
+                      : "Choose a departure that works for you. Sample schedules and fares are shown.",
+                    "Compare the available options for your journey.",
+                    "Keep your group’s details together in one booking.",
+                    "Review suggested places, including berth types and tiers. You can change or remove them.",
                     "Take a moment to check your journey and traveller details.",
-                    "Demo payment — no money will be charged.",
+                    "Test payment — no charge will be made.",
                   ][index]
                 }
               </p>
@@ -655,6 +686,48 @@ export default function BookingApp({ step }: { step: string }) {
                     {prettyDate(outbound.train.date)}
                   </div>
                 )}
+                {editing && (
+                  <div className="alert info edit-banner">
+                    <span>
+                      Changing your {legId} train. Pick a different train, or
+                      keep your current one.
+                    </span>
+                    <button
+                      className="button secondary"
+                      onClick={() => {
+                        setEditing(false);
+                        go(5);
+                      }}
+                    >
+                      <ArrowLeft size={16} /> Keep current train, back to review
+                    </button>
+                  </div>
+                )}
+                {b.search.trip === "return" && (
+                  <div className="leg-banner">
+                    <span className="eyebrow">
+                      {legId === "return"
+                        ? "STEP 2 OF 2 · RETURN JOURNEY"
+                        : "STEP 1 OF 2 · OUTBOUND JOURNEY"}
+                    </span>
+                    <b>
+                      {legId === "return"
+                        ? `${station(b.search.to, b.search)} → ${station(b.search.from, b.search)}`
+                        : `${station(b.search.from, b.search)} → ${station(b.search.to, b.search)}`}
+                    </b>
+                    <span>
+                      {prettyDate(
+                        legId === "return"
+                          ? b.search.returnDate
+                          : b.search.date,
+                      )}
+                    </span>
+                  </div>
+                )}
+                <p className="subtle" role="note">
+                  Prototype timetable, fares and seats. Station catalogue
+                  results do not confirm a bookable railway service.
+                </p>
                 <div className="results-tools">
                   <span role="status">
                     <b>{options.length} trains</b> ·{" "}
@@ -746,7 +819,7 @@ export default function BookingApp({ step }: { step: string }) {
                           <span>
                             <TrainFront size={17} /> <b>{t.name}</b>
                             <small>
-                              DEMO SERVICE · {t.id.slice(-1).padStart(2, "0")}
+                              SAMPLE SERVICE · {t.id.slice(-1).padStart(2, "0")}
                             </small>
                           </span>
                           <span className="service-tag">Direct journey</span>
@@ -762,7 +835,7 @@ export default function BookingApp({ step }: { step: string }) {
                           <span className="journey-line">
                             <span>
                               <b>{t.departure}</b>
-                              <small>{station(t.from)}</small>
+                              <small>{station(t.from, b.search)}</small>
                             </span>
                             <span className="duration">
                               <small>
@@ -777,12 +850,12 @@ export default function BookingApp({ step }: { step: string }) {
                                 {t.arrival}
                                 {t.arrivalDay > 0 && <sup>+{t.arrivalDay}</sup>}
                               </b>
-                              <small>{station(t.to)}</small>
+                              <small>{station(t.to, b.search)}</small>
                             </span>
                           </span>
                           <span className="fare">
                             <b>{money(t.price)}</b>
-                            <small>per person · Economy</small>
+                            <small>per person · Economy Class</small>
                           </span>
                         </label>
                         <div className="train-card-bottom">
@@ -818,7 +891,7 @@ export default function BookingApp({ step }: { step: string }) {
                                     .slice(0, 10)
                                 : t.date,
                             )}
-                            . Class amenities, capacity and timetable are demo
+                            . Class amenities, capacity and timetable are sample
                             fixtures.
                           </p>
                         )}
@@ -835,13 +908,23 @@ export default function BookingApp({ step }: { step: string }) {
                       </b>
                     </span>
                     <button className="button primary" onClick={selectTrain}>
-                      Book this train <ArrowRight size={17} />
+                      {editing
+                        ? "Use this train"
+                        : b.search.trip !== "return"
+                          ? "Book this train"
+                          : legId === "outbound"
+                            ? "Book outbound, then choose return"
+                            : "Book this return train"}{" "}
+                      <ArrowRight size={17} />
                     </button>
                   </div>
                 )}
               </section>
               <aside>
-                <RoutePreview
+                <JourneyMap
+                  key={legId + b.search.from + b.search.to}
+                  context={`${legId === "outbound" ? "Outbound" : "Return"}  -  ${selected?.name ?? "Choose a train to preview"}`}
+                  search={b.search}
                   from={legId === "outbound" ? b.search.from : b.search.to}
                   to={legId === "outbound" ? b.search.to : b.search.from}
                 />
@@ -866,73 +949,21 @@ export default function BookingApp({ step }: { step: string }) {
                   <TrainFront size={18} />
                   <b>{leg.train.name}</b>
                   <span>
-                    {station(leg.train.from)} → {station(leg.train.to)}
+                    {station(leg.train.from, b.search)} →{" "}
+                    {station(leg.train.to, b.search)}
                   </span>
                   <span>
                     {prettyDate(leg.train.date)} · {count} traveller
                     {count > 1 ? "s" : ""}
                   </span>
                 </div>
-                <div className="class-grid">
-                  {classes.map((c) => {
-                    const price = Math.round(leg.train.price * c.multiplier),
-                      limited = count > c.capacity;
-                    return (
-                      <article
-                        className={`class-card ${leg.classId === c.id ? "selected" : ""}`}
-                        key={c.id}
-                      >
-                        <span className="class-icon">
-                          <Armchair size={25} />
-                        </span>
-                        <h2>{c.name}</h2>
-                        <p>{c.description}</p>
-                        <ul>
-                          {c.benefits.map((v) => (
-                            <li key={v}>
-                              <Check size={17} />
-                              {v}
-                            </li>
-                          ))}
-                        </ul>
-                        <div className="class-price">
-                          <b>{money(price)}</b>
-                          <small>per person</small>
-                          <span>{money(price * count)} for your group</span>
-                        </div>
-                        {limited ? (
-                          <p className="capacity-error">
-                            Only {c.capacity} demo seats available. Choose
-                            another class or train.
-                          </p>
-                        ) : null}
-                        <button
-                          className={`button full ${leg.classId === c.id ? "primary" : "secondary"}`}
-                          disabled={limited}
-                          aria-pressed={leg.classId === c.id}
-                          onClick={() => {
-                            save(changeLeg(b, { ...leg, classId: c.id }));
-                            setNotice(
-                              "Class saved. Changing class releases this leg’s previous seat choices.",
-                            );
-                          }}
-                        >
-                          {leg.classId === c.id ? (
-                            <>
-                              <Check size={16} /> Selected
-                            </>
-                          ) : (
-                            `Select ${c.name}`
-                          )}
-                        </button>
-                      </article>
-                    );
-                  })}
-                </div>
-                <p className="fineprint">
-                  <Info size={14} /> Class amenities and capacity are
-                  illustrative, not verified railway policies.
-                </p>
+                <CoachClassChoices
+                  key={`${leg.id}-${leg.train.id}-${leg.train.date}`}
+                  booking={b}
+                  leg={leg}
+                  onChange={save}
+                  onNotice={setNotice}
+                />
                 <div className="action-row">
                   <button className="text-button" onClick={() => go(1)}>
                     Change train
@@ -940,11 +971,29 @@ export default function BookingApp({ step }: { step: string }) {
                   <button
                     className="button primary"
                     disabled={!b.legs.every((l) => l.classId)}
+                    aria-describedby={
+                      b.legs.every((l) => l.classId)
+                        ? undefined
+                        : "class-continue-reason"
+                    }
                     onClick={() => go(3)}
                   >
                     Continue to passengers <ArrowRight size={17} />
                   </button>
                 </div>
+                {/* D6 change 2: say why Continue is disabled. */}
+                {!b.legs.every((l) => l.classId) && (
+                  <p className="disabled-reason" id="class-continue-reason">
+                    Choose a class
+                    {b.legs.length > 1
+                      ? ` for ${b.legs
+                          .filter((l) => !l.classId)
+                          .map((l) => l.id)
+                          .join(" and ")} journey`
+                      : ""}{" "}
+                    to continue.
+                  </p>
+                )}
               </>
             )}
           </>
@@ -996,8 +1045,9 @@ export default function BookingApp({ step }: { step: string }) {
                         aria-describedby={
                           fieldErrors[p.id] ? `${p.id}-error` : undefined
                         }
-                        placeholder="As you’d like it on the demo ticket"
-                        autoComplete="off"
+                        // D6 change 5 (D5B rec. 5): a concrete example shows a name, not a number, is expected.
+                        placeholder="e.g. Ayesha Khan"
+                        autoComplete={i === 0 ? "name" : "off"}
                         onChange={(e) =>
                           save(
                             updatePassengers(
@@ -1049,6 +1099,51 @@ export default function BookingApp({ step }: { step: string }) {
                         <option value="child">Child</option>
                       </select>
                     </label>
+                    <label htmlFor={`${p.id}-gender`}>
+                      Gender
+                      <select
+                        id={`${p.id}-gender`}
+                        className={`input ${fieldErrors[`${p.id}-gender`] ? "invalid" : ""}`}
+                        aria-label={`Passenger ${i + 1} gender`}
+                        aria-invalid={!!fieldErrors[`${p.id}-gender`]}
+                        aria-describedby={
+                          fieldErrors[`${p.id}-gender`]
+                            ? `${p.id}-gender-error`
+                            : undefined
+                        }
+                        value={p.gender ?? ""}
+                        required
+                        onChange={(e) =>
+                          save(
+                            updatePassengers(
+                              b,
+                              b.passengers.map((v) =>
+                                v.id === p.id
+                                  ? { ...v, gender: e.target.value as Gender }
+                                  : v,
+                              ),
+                            ),
+                          )
+                        }
+                      >
+                        <option value="" disabled>
+                          Select gender
+                        </option>
+                        {genderOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      {fieldErrors[`${p.id}-gender`] && (
+                        <small
+                          id={`${p.id}-gender-error`}
+                          className="error-text"
+                        >
+                          {fieldErrors[`${p.id}-gender`]}
+                        </small>
+                      )}
+                    </label>
                   </div>
                 </article>
               ))}
@@ -1087,7 +1182,7 @@ export default function BookingApp({ step }: { step: string }) {
               <article className="panel">
                 <h2>Booking contact</h2>
                 <p className="subtle">
-                  For this demo summary only. No email will be sent.
+                  Add a contact for your booking summary. No email will be sent.
                 </p>
                 <div className="form-row">
                   {(["name", "email"] as const).map((k) => (
@@ -1156,7 +1251,7 @@ export default function BookingApp({ step }: { step: string }) {
               </article>
               <div className="action-row">
                 <span className="fineprint">
-                  <LockKeyhole size={14} /> Fictional information only
+                  <LockKeyhole size={14} /> For this booking summary
                 </span>
                 <button className="button primary" onClick={requirePassengers}>
                   Continue to seats <ArrowRight size={17} />
@@ -1184,218 +1279,231 @@ export default function BookingApp({ step }: { step: string }) {
                   <TrainFront size={18} />
                   <b>{leg.train.name}</b>
                   <span>
-                    {classes.find((c) => c.id === leg.classId)?.name} ·{" "}
-                    {prettyDate(leg.train.date)}
+                    {className(leg)} · {prettyDate(leg.train.date)}
                   </span>
                   <span>
-                    {station(leg.train.from)} → {station(leg.train.to)}
+                    {station(leg.train.from, b.search)} →{" "}
+                    {station(leg.train.to, b.search)}
                   </span>
                 </div>
-                <div className="seat-layout">
-                  <section className="panel traveller-seats">
-                    <span className="eyebrow">YOUR GROUP</span>
-                    <h2>Who’s sitting where?</h2>
-                    <p className="subtle">
-                      Choose a traveller to change their seat.
-                    </p>
-                    {b.passengers.map((p, i) => {
-                      const s = b.assignments[seatKey(leg.id, p.id)];
-                      return (
-                        <button
-                          key={p.id}
-                          className={`passenger-seat ${active.id === p.id ? "active" : ""}`}
-                          aria-pressed={active.id === p.id}
-                          onClick={() => setActivePid(p.id)}
-                        >
-                          <span className="number-badge">{i + 1}</span>
-                          <span>
-                            <b>{p.name}</b>
-                            <small>
-                              {p.type === "adult" ? "Adult" : "Child"} ·{" "}
-                              {s
-                                ? `Coach ${s.coach}, seat ${s.number}`
-                                : "Choose a replacement seat"}
-                            </small>
-                          </span>
-                          {s ? <Check size={17} /> : <Info size={17} />}
-                        </button>
-                      );
-                    })}
-                    <div className="assignment-count" role="status">
-                      <CheckCheck size={17} />
-                      {
-                        b.passengers.filter(
-                          (p) => b.assignments[seatKey(leg.id, p.id)],
-                        ).length
-                      }{" "}
-                      of {count} seats selected for this leg
-                    </div>
-                    <div className="recommend-note">
-                      <Info size={17} />
-                      <p>
-                        {b.passengers.every(
-                          (p) => b.assignments[seatKey(leg.id, p.id)],
-                        )
-                          ? "Suggested seats are selected and editable. "
-                          : "Choose a replacement for the unassigned traveller. "}
-                        {!allocationIsTogether(b, leg.id) && seatsComplete(b)
-                          ? "Seats together were unavailable in one row or coach; review your group’s assignments."
-                          : "You’re free to make yourself comfortable elsewhere."}
+                {leg.offer ? (
+                  <VerifiedSeatSelection
+                    key={leg.id}
+                    booking={b}
+                    leg={leg}
+                    onChange={save}
+                    onNotice={setNotice}
+                  />
+                ) : (
+                  <div className="seat-layout">
+                    <section className="panel traveller-seats">
+                      <span className="eyebrow">YOUR GROUP</span>
+                      <h2>Who’s sitting where?</h2>
+                      <p className="subtle">
+                        Choose a traveller to change their seat.
                       </p>
-                    </div>
-                  </section>
-                  <section className="panel coach-panel">
-                    <div className="panel-heading">
-                      <div>
-                        <span className="eyebrow">CHOOSE YOUR PLACE</span>
-                        <h2>Coach {coach}</h2>
+                      {b.passengers.map((p, i) => {
+                        const s = b.assignments[seatKey(leg.id, p.id)];
+                        return (
+                          <button
+                            key={p.id}
+                            className={`passenger-seat ${active.id === p.id ? "active" : ""}`}
+                            aria-pressed={active.id === p.id}
+                            onClick={() => setActivePid(p.id)}
+                          >
+                            <span className="number-badge">{i + 1}</span>
+                            <span>
+                              <b>{p.name}</b>
+                              <small>
+                                {p.type === "adult" ? "Adult" : "Child"} ·{" "}
+                                {s
+                                  ? `Coach ${s.coach}, seat ${s.number}`
+                                  : "Choose a replacement seat"}
+                              </small>
+                            </span>
+                            {s ? <Check size={17} /> : <Info size={17} />}
+                          </button>
+                        );
+                      })}
+                      <div className="assignment-count" role="status">
+                        <CheckCheck size={17} />
+                        {
+                          b.passengers.filter(
+                            (p) => b.assignments[seatKey(leg.id, p.id)],
+                          ).length
+                        }{" "}
+                        of {count} seats selected for this leg
                       </div>
-                      <label>
-                        Coach{" "}
-                        <select
-                          aria-label="Choose coach"
-                          value={coach}
-                          onChange={(e) => setCoach(e.target.value)}
+                      <div className="recommend-note">
+                        <Info size={17} />
+                        <p>
+                          {b.passengers.every(
+                            (p) => b.assignments[seatKey(leg.id, p.id)],
+                          )
+                            ? "Suggested seats are selected and editable. "
+                            : "Choose a replacement for the unassigned traveller. "}
+                          {!allocationIsTogether(b, leg.id) && seatsComplete(b)
+                            ? "Seats together were unavailable in one row or coach; review your group’s assignments."
+                            : "You’re free to make yourself comfortable elsewhere."}
+                        </p>
+                      </div>
+                    </section>
+                    <section className="panel coach-panel">
+                      <div className="panel-heading">
+                        <div>
+                          <span className="eyebrow">CHOOSE YOUR PLACE</span>
+                          <h2>Coach {coach}</h2>
+                        </div>
+                        <label>
+                          Coach{" "}
+                          <select
+                            aria-label="Choose coach"
+                            value={coach}
+                            onChange={(e) => setCoach(e.target.value)}
+                          >
+                            <option>A</option>
+                            <option>B</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div className="seat-legend">
+                        <span>
+                          <i className="legend-free" /> Free
+                        </span>
+                        <span>
+                          <i className="legend-selected">✓</i> Selected
+                        </span>
+                        <span>
+                          <i className="legend-sold">×</i> Sold
+                        </span>
+                        <span>☆ Suggested</span>
+                      </div>
+                      <div className="view-tabs">
+                        <button
+                          className={seatView === "map" ? "active" : ""}
+                          onClick={() => setSeatView("map")}
                         >
-                          <option>A</option>
-                          <option>B</option>
-                        </select>
-                      </label>
-                    </div>
-                    <div className="seat-legend">
-                      <span>
-                        <i className="legend-free" /> Free
-                      </span>
-                      <span>
-                        <i className="legend-selected">✓</i> Selected
-                      </span>
-                      <span>
-                        <i className="legend-sold">×</i> Sold
-                      </span>
-                      <span>☆ Suggested</span>
-                    </div>
-                    <div className="view-tabs">
-                      <button
-                        className={seatView === "map" ? "active" : ""}
-                        onClick={() => setSeatView("map")}
-                      >
-                        Seat map
-                      </button>
-                      <button
-                        className={seatView === "list" ? "active" : ""}
-                        onClick={() => setSeatView("list")}
-                      >
-                        Text selection
-                      </button>
-                    </div>
-                    <p className="fineprint">
-                      Selecting for <b>{active.name}</b> · {money(fare(leg))} /
-                      seat · no extra seat fee
-                    </p>
-                    {seatView === "map" ? (
-                      <div
-                        className="coach-scroll"
-                        role="region"
-                        aria-label="Schematic coach seat map"
-                        tabIndex={0}
-                      >
-                        <div className="coach">
-                          <div className="coach-top">
-                            <span>WC</span>
-                            <span>FRONT OF COACH ↑</span>
-                            <span>DOOR</span>
+                          Seat map
+                        </button>
+                        <button
+                          className={seatView === "list" ? "active" : ""}
+                          onClick={() => setSeatView("list")}
+                        >
+                          Text selection
+                        </button>
+                      </div>
+                      <p className="fineprint">
+                        Selecting for <b>{active.name}</b> · {money(fare(leg))}{" "}
+                        / seat · no extra seat fee
+                      </p>
+                      {seatView === "map" ? (
+                        <div
+                          className="coach-scroll"
+                          role="region"
+                          aria-label="Schematic coach seat map"
+                          tabIndex={0}
+                        >
+                          <div className="coach">
+                            <div className="coach-top">
+                              <span>WC</span>
+                              <span>FRONT OF COACH ↑</span>
+                              <span>DOOR</span>
+                            </div>
+                            <div className="seat-grid">
+                              {Array.from({ length: 16 }, (_, i) => {
+                                const n = i + 1;
+                                const owner = b.passengers.find((p) => {
+                                  const v =
+                                    b.assignments[seatKey(leg.id, p.id)];
+                                  return v?.coach === coach && v.number === n;
+                                });
+                                const taken = unavailable(b, leg, {
+                                  coach,
+                                  number: n,
+                                });
+                                const suggested =
+                                  owner &&
+                                  b.suggested[seatKey(leg.id, owner.id)]
+                                    ?.coach === coach &&
+                                  b.suggested[seatKey(leg.id, owner.id)]
+                                    ?.number === n;
+                                return (
+                                  <button
+                                    key={n}
+                                    className={`seat ${owner ? "assigned" : ""} ${taken ? "sold" : ""} ${i % 4 === 1 ? "before-aisle" : ""}`}
+                                    disabled={
+                                      taken ||
+                                      (!!owner && owner.id !== active.id)
+                                    }
+                                    aria-label={`Coach ${coach}, seat ${n}, ${taken ? "Sold" : owner ? `selected for ${owner.name}` : "Free"}, ${money(fare(leg))}${suggested ? ", recommended" : ""}`}
+                                    onClick={(e) => {
+                                      seatTrigger.current = e.currentTarget;
+                                      setCandidate({ coach, number: n });
+                                    }}
+                                  >
+                                    <span className="seat-shape">
+                                      <Armchair size={32} />
+                                      {owner && (
+                                        <b>{b.passengers.indexOf(owner) + 1}</b>
+                                      )}
+                                      {taken && <span>×</span>}
+                                    </span>
+                                    <b>{n}</b>
+                                    <small>
+                                      {taken
+                                        ? "Sold"
+                                        : owner
+                                          ? "✓ Selected"
+                                          : "Free"}
+                                    </small>
+                                    {suggested && <em>☆ Suggested</em>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="coach-bottom">
+                              SCHEMATIC SEAT LAYOUT
+                            </div>
                           </div>
-                          <div className="seat-grid">
-                            {Array.from({ length: 16 }, (_, i) => {
-                              const n = i + 1;
+                        </div>
+                      ) : (
+                        <div className="seat-list">
+                          {availableSeats(leg.classId)
+                            .filter(
+                              (s) =>
+                                s.coach === coach && !unavailable(b, leg, s),
+                            )
+                            .map((s) => {
                               const owner = b.passengers.find((p) => {
                                 const v = b.assignments[seatKey(leg.id, p.id)];
-                                return v?.coach === coach && v.number === n;
+                                return (
+                                  v?.coach === s.coach && v.number === s.number
+                                );
                               });
-                              const taken = unavailable(b, leg, {
-                                coach,
-                                number: n,
-                              });
-                              const suggested =
-                                owner &&
-                                b.suggested[seatKey(leg.id, owner.id)]
-                                  ?.coach === coach &&
-                                b.suggested[seatKey(leg.id, owner.id)]
-                                  ?.number === n;
                               return (
                                 <button
-                                  key={n}
-                                  className={`seat ${owner ? "assigned" : ""} ${taken ? "sold" : ""} ${i % 4 === 1 ? "before-aisle" : ""}`}
-                                  disabled={
-                                    taken || (!!owner && owner.id !== active.id)
-                                  }
-                                  aria-label={`Coach ${coach}, seat ${n}, ${taken ? "Sold" : owner ? `selected for ${owner.name}` : "Free"}, ${money(fare(leg))}${suggested ? ", recommended" : ""}`}
+                                  className="button secondary"
+                                  key={s.number}
+                                  disabled={!!owner && owner.id !== active.id}
                                   onClick={(e) => {
                                     seatTrigger.current = e.currentTarget;
-                                    setCandidate({ coach, number: n });
+                                    setCandidate(s);
                                   }}
                                 >
-                                  <span className="seat-shape">
-                                    <Armchair size={32} />
-                                    {owner && (
-                                      <b>{b.passengers.indexOf(owner) + 1}</b>
-                                    )}
-                                    {taken && <span>×</span>}
-                                  </span>
-                                  <b>{n}</b>
-                                  <small>
-                                    {taken
-                                      ? "Sold"
-                                      : owner
-                                        ? "✓ Selected"
-                                        : "Free"}
-                                  </small>
-                                  {suggested && <em>☆ Suggested</em>}
+                                  Coach {s.coach} · Seat {s.number} ·{" "}
+                                  {owner ? owner.name : "Free"} ·{" "}
+                                  {money(fare(leg))}
                                 </button>
                               );
                             })}
-                          </div>
-                          <div className="coach-bottom">
-                            SCHEMATIC DEMO LAYOUT
-                          </div>
                         </div>
-                      </div>
-                    ) : (
-                      <div className="seat-list">
-                        {availableSeats(leg.classId)
-                          .filter(
-                            (s) => s.coach === coach && !unavailable(b, leg, s),
-                          )
-                          .map((s) => {
-                            const owner = b.passengers.find((p) => {
-                              const v = b.assignments[seatKey(leg.id, p.id)];
-                              return (
-                                v?.coach === s.coach && v.number === s.number
-                              );
-                            });
-                            return (
-                              <button
-                                className="button secondary"
-                                key={s.number}
-                                disabled={!!owner && owner.id !== active.id}
-                                onClick={(e) => {
-                                  seatTrigger.current = e.currentTarget;
-                                  setCandidate(s);
-                                }}
-                              >
-                                Coach {s.coach} · Seat {s.number} ·{" "}
-                                {owner ? owner.name : "Free"} ·{" "}
-                                {money(fare(leg))}
-                              </button>
-                            );
-                          })}
-                      </div>
-                    )}
-                  </section>
-                  <aside>
-                    <Summary b={b} />
-                  </aside>
-                </div>
+                      )}
+                    </section>
+                    <aside>
+                      <Summary b={b} />
+                    </aside>
+                  </div>
+                )}
                 <div className="action-row">
                   <span className="fineprint">
                     <ShieldCheck size={15} /> Suggested seats are editable, with
@@ -1479,23 +1587,8 @@ export default function BookingApp({ step }: { step: string }) {
                     <button
                       className="button primary"
                       onClick={() => {
-                        const next = chooseSeat(
-                          b,
-                          leg.id,
-                          active.id,
-                          candidate,
-                        );
-                        save(next);
+                        save(chooseSeat(b, leg.id, active.id, candidate));
                         setCandidate(null);
-                        if (next.conflict !== b.conflict) {
-                          focusSeatError.current = true;
-                          setNotice("");
-                          setError(
-                            `Seat taken. Coach ${candidate.coach}, seat ${candidate.number} just became unavailable. Choose another seat for ${active.name}. Your group’s other seats are unchanged.`,
-                          );
-                          return;
-                        }
-                        setError("");
                         setNotice(
                           `Seat ${candidate.coach}${candidate.number} assigned to ${active.name}.`,
                         );
@@ -1520,13 +1613,19 @@ export default function BookingApp({ step }: { step: string }) {
                         ? "OUTBOUND JOURNEY"
                         : "RETURN JOURNEY"}
                     </span>
-                    <button className="text-button" onClick={() => go(1)}>
+                    <button
+                      className="text-button"
+                      onClick={() => {
+                        if (b) save(b);
+                        router.push(`${href(1)}?edit=${l.id}`);
+                      }}
+                    >
                       Edit train
                     </button>
                   </div>
                   <h2>
-                    {station(l.train.from)} <ArrowRight size={19} />{" "}
-                    {station(l.train.to)}
+                    {station(l.train.from, b.search)} <ArrowRight size={19} />{" "}
+                    {station(l.train.to, b.search)}
                   </h2>
                   <div className="review-meta">
                     <span>
@@ -1542,10 +1641,7 @@ export default function BookingApp({ step }: { step: string }) {
                   </div>
                   <p>
                     <TrainFront size={17} />
-                    {l.train.name}{" "}
-                    <span className="pill">
-                      {classes.find((c) => c.id === l.classId)?.name}
-                    </span>
+                    {l.train.name} <span className="pill">{className(l)}</span>
                     <button className="text-button" onClick={() => go(2)}>
                       Edit class
                     </button>
@@ -1561,7 +1657,8 @@ export default function BookingApp({ step }: { step: string }) {
                             <small>{p.type}</small>
                           </span>
                           <span>
-                            Coach {s?.coach} · Seat {s?.number}
+                            Coach {s?.coach} · Place {s ? seatLabel(s) : "—"} ·{" "}
+                            {s && seatDescription(s)}
                           </span>
                           <b>{money(fare(l))}</b>
                         </div>
@@ -1589,19 +1686,19 @@ export default function BookingApp({ step }: { step: string }) {
                   {b.contact.name} · {b.contact.email}
                 </p>
                 <small className="subtle">
-                  No confirmation email is sent in this demo.
+                  No confirmation email will be sent.
                 </small>
               </article>
               {index === 5 ? (
                 <article className="panel">
-                  <h3>Have a demo voucher?</h3>
+                  <h3>Have a voucher?</h3>
                   <p className="subtle">
-                    Try DEMO10 for 10% off the base fare.
+                    Enter your voucher code to check for a discount.
                   </p>
                   <div className="voucher-row">
                     <input
                       className="input"
-                      aria-label="Demo voucher code"
+                      aria-label="Voucher code"
                       value={voucher}
                       onChange={(e) => setVoucher(e.target.value)}
                       placeholder="Enter code"
@@ -1612,10 +1709,10 @@ export default function BookingApp({ step }: { step: string }) {
                         if (voucher.trim().toUpperCase() === "DEMO10") {
                           save({ ...b, voucher: "DEMO10" });
                           setError("");
-                          setNotice("DEMO10 applied: 10% off your base fare.");
+                          setNotice("Voucher applied: 10% off your base fare.");
                         } else
                           setError(
-                            "That voucher is not available. Try DEMO10 or continue at full price.",
+                            "That voucher is not available. Check the code or continue at full price.",
                           );
                       }}
                     >
@@ -1642,8 +1739,8 @@ export default function BookingApp({ step }: { step: string }) {
                   </span>
                   <h2>Demo payment</h2>
                   <p>
-                    No money will be charged. No card or bank details are
-                    needed.
+                    This prototype simulates payment. No money is charged and no
+                    card details are collected.
                   </p>
                   <div className="mock-method">
                     <span>
@@ -1651,10 +1748,6 @@ export default function BookingApp({ step }: { step: string }) {
                     </span>
                     <ShieldCheck size={21} />
                   </div>
-                  <small>
-                    Fictional booking confirmation for your prototype
-                    walkthrough.
-                  </small>
                 </article>
               )}
               <div className="action-row">
@@ -1683,14 +1776,15 @@ export default function BookingApp({ step }: { step: string }) {
                   ) : busy ? (
                     "Processing demo payment…"
                   ) : (
-                    `${error ? "Retry payment" : "Pay"} ${money(totals.total)} — demo`
+                    `${error ? "Retry payment" : "Pay"} ${money(totals.total)} — test`
                   )}
                 </button>
               </div>
               <p className="fineprint" role="status">
-                {busy
-                  ? "Please keep this page open while the demo payment is processed."
-                  : ""}
+                {busy &&
+                  (index === 5
+                    ? "Saving your journey and checking your selected places."
+                    : "Processing demo payment. No money is charged.")}
               </p>
             </section>
             <aside>
@@ -1708,13 +1802,14 @@ export default function BookingApp({ step }: { step: string }) {
         )}
         {index === 7 && b.status === "paid" && (
           <>
+            <TicketPrint booking={b} />
             <section className="confirmation-heading">
               <span className="confirmation-check">
                 <Check size={32} />
               </span>
-              <span className="eyebrow">ALL SET FOR YOUR DEMO JOURNEY</span>
+              <span className="eyebrow">YOUR JOURNEY DETAILS</span>
               <h1 ref={heading} tabIndex={-1}>
-                Demo booking confirmed.
+                Your booking summary.
               </h1>
               <p>
                 Good journeys begin with good company. Here are all your
@@ -1730,18 +1825,17 @@ export default function BookingApp({ step }: { step: string }) {
                   <article className="confirmation-ticket" key={l.id}>
                     <div className="ticket-header">
                       <span>
-                        <TrainFront size={19} /> designify.
+                        <TrainFront size={19} /> Pakistan Railways
                       </span>
-                      <span>{l.id.toUpperCase()} · DEMO TICKET</span>
+                      <span>{l.id.toUpperCase()} · JOURNEY SUMMARY</span>
                     </div>
                     <div className="ticket-body">
                       <span className="eyebrow">
-                        {l.train.name} ·{" "}
-                        {classes.find((c) => c.id === l.classId)?.name}
+                        {l.train.name} · {className(l)}
                       </span>
                       <h2>
-                        {station(l.train.from)} <ArrowRight size={20} />{" "}
-                        {station(l.train.to)}
+                        {station(l.train.from, b.search)}{" "}
+                        <ArrowRight size={20} /> {station(l.train.to, b.search)}
                       </h2>
                       <p>
                         {prettyDate(l.train.date)} · {l.train.departure} →{" "}
@@ -1762,14 +1856,17 @@ export default function BookingApp({ step }: { step: string }) {
                               Coach <b>{s?.coach}</b>
                             </span>
                             <span>
-                              Seat <b>{s?.number}</b>
+                              Place <b>{s ? seatLabel(s) : "—"}</b>
+                              <small>
+                                {s && seatDescription(s)} · {money(fare(l))}
+                              </small>
                             </span>
                           </div>
                         );
                       })}
                     </div>
                     <div className="ticket-footer">
-                      <span>SIMULATED PAYMENT SUCCESSFUL</span>
+                      <span>TEST PAYMENT COMPLETED</span>
                       <b>Not valid for travel</b>
                     </div>
                   </article>
@@ -1781,15 +1878,27 @@ export default function BookingApp({ step }: { step: string }) {
                   </p>
                   <small>
                     No email has been sent. Print or save this summary for your
-                    demonstration.
+                    records.
                   </small>
                 </div>
                 <div className="action-row no-print">
                   <button
                     className="button secondary"
-                    onClick={() => window.print()}
+                    onClick={async () => {
+                      if (busyRef.current) return;
+                      busyRef.current = true;
+                      try {
+                        await printTicketDocument();
+                      } catch {
+                        setError(
+                          "Your ticket could not be prepared. Check the logo has loaded and try again.",
+                        );
+                      } finally {
+                        busyRef.current = false;
+                      }
+                    }}
                   >
-                    <Printer size={17} /> Print summary
+                    <Printer size={17} /> Print ticket
                   </button>
                   <button className="button primary" onClick={reset}>
                     Start new booking <ArrowRight size={17} />
@@ -1821,43 +1930,12 @@ export default function BookingApp({ step }: { step: string }) {
                 <b>Current scenario:</b> {b.scenario}
               </p>
               <div className="scenario-grid">
-                {[
-                  {
-                    id: "normal",
-                    name: "Normal",
-                    text: "Restore ordinary search, seat selection and successful payment.",
-                  },
-                  {
-                    id: "empty",
-                    name: "No results",
-                    text: "Results show an empty state. Clear filters and retry restores Normal.",
-                  },
-                  {
-                    id: "search-error",
-                    name: "Search error",
-                    text: "Results fail to load. Retry search restores Normal.",
-                  },
-                  {
-                    id: "seat-conflict",
-                    name: "Seat conflict",
-                    text: "In outbound Economy or AC Standard, confirm Coach A seat 4 or 6 to simulate a seat being taken. Then choose another seat. Triggers once per activation.",
-                  },
-                  {
-                    id: "payment-failure",
-                    name: "Payment failure",
-                    text: "Next payment fails once. Retry succeeds and preserves your booking.",
-                  },
-                ].map((s) => (
+                {scenarios.map((s) => (
                   <button
                     key={s.id}
                     className={`scenario ${b.scenario === s.id ? "selected" : ""}`}
                     onClick={() => {
-                      save({
-                        ...b,
-                        scenario: s.id as Scenario,
-                        conflictHandled: false,
-                        conflict: undefined,
-                      });
+                      save(withScenario(b, s.id));
                       setNotice(
                         `${s.name} selected. Return to your booking to test it.`,
                       );
@@ -1880,72 +1958,117 @@ export default function BookingApp({ step }: { step: string }) {
                 </Link>
               </div>
             </section>
-            <section className="panel">
-              <h2>Explore both versions</h2>
-              <p>
-                <a href="/part-a/index.html">
-                  Open the preserved grayscale Part A prototype
-                </a>
-                . Documentation and blank human-evidence records are in{" "}
-                <code>docs/d4</code>.
-              </p>
-              <p>
-                Use a future date for all four demo departures. Long Karachi
-                routes include overnight arrivals. Every passenger pays the
-                selected fixture fare; DEMO10 reduces the combined base fare by
-                10%, rounded once.
-              </p>
-              <p>
-                Route map and train animation are deferred. Current classes,
-                amenities, capacity, seat layout and allocation are
-                illustrative. No real timetable, account, inventory or payment
-                service is connected.
-              </p>
-            </section>
           </>
         )}
+        {step !== "demo" && index !== 7 && (
+          <ScenarioDock
+            current={b.scenario}
+            onPick={(id, name) => {
+              save(withScenario(b, id));
+              setNotice(`Test scenario: ${name}.`);
+            }}
+          />
+        )}
       </main>
-      <footer className="site-footer">
-        <div>
-          <Link href="/" className="footer-brand">
-            <TrainFront size={19} /> designify.
-          </Link>
-          <span>Thoughtfully designed for the journey ahead.</span>
-        </div>
-        <div>
-          <span>HCI PROTOTYPE · D4</span>
-          <Link href="/demo">
-            About this demo <ArrowRight size={13} />
-          </Link>
-        </div>
-      </footer>
     </>
+  );
+}
+// Prototype testing only: controlled edge cases for demos and usability tests.
+const scenarios: { id: Scenario; name: string; text: string }[] = [
+  {
+    id: "normal",
+    name: "Normal",
+    text: "Restore ordinary search, seat selection and successful payment.",
+  },
+  {
+    id: "empty",
+    name: "No results",
+    text: "Results show an empty state. Clear filters and retry restores Normal.",
+  },
+  {
+    id: "search-error",
+    name: "Search error",
+    text: "Results fail to load. Retry search restores Normal.",
+  },
+  {
+    id: "seat-conflict",
+    name: "Seat conflict",
+    text: "On the seats step, press Review booking: the first traveller's outbound seat becomes unavailable. Choose a replacement; the group's other seats are kept. Triggers once per activation.",
+  },
+  {
+    id: "payment-failure",
+    name: "Payment failure",
+    text: "Next payment fails once. Retry succeeds and preserves your booking.",
+  },
+];
+const withScenario = (b: Booking, scenario: Scenario): Booking => ({
+  ...b,
+  scenario,
+  conflictHandled: false,
+  conflict: undefined,
+});
+function ScenarioDock({
+  current,
+  onPick,
+}: {
+  current: Scenario;
+  onPick: (id: Scenario, name: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const active = scenarios.find((s) => s.id === current);
+  return (
+    <aside
+      className={`scenario-dock ${open ? "open" : ""}`}
+      aria-label="Prototype test scenarios"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
+      {open && (
+        <div className="scenario-dock-panel" id="scenario-dock-panel">
+          <div className="scenario-dock-head">
+            <b>Test scenarios</b>
+            <small>Prototype testing only, not part of the design.</small>
+          </div>
+          <ul>
+            {scenarios.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  aria-pressed={current === s.id}
+                  title={s.text}
+                  onClick={() => onPick(s.id, s.name)}
+                >
+                  {current === s.id && <Check size={14} />}
+                  <span>
+                    <b>{s.name}</b>
+                    <small>{s.text}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Link href="/demo">Open full demo guide</Link>
+        </div>
+      )}
+      <button
+        type="button"
+        className="scenario-dock-toggle"
+        aria-expanded={open}
+        aria-controls="scenario-dock-panel"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? <X size={16} /> : <Info size={16} />}
+        Test scenarios
+        {current !== "normal" && active && (
+          <span className="scenario-dock-badge">{active.name}</span>
+        )}
+      </button>
+    </aside>
   );
 }
 function CalendarIcon() {
   return <Clock size={16} />;
-}
-function RoutePreview({ from, to }: { from: string; to: string }) {
-  return (
-    <div className="panel route-preview">
-      <span className="eyebrow">YOUR JOURNEY AT A GLANCE</span>
-      <h2>Route preview</h2>
-      <div className="route-placeholder">
-        <div className="route-stations">
-          <span>
-            <i />
-            {station(from)}
-          </span>
-          <span>
-            <i />
-            {station(to)}
-          </span>
-        </div>
-        <MapPin size={58} strokeWidth={1} />
-      </div>
-      <p>Map preview will be added in the final version</p>
-    </div>
-  );
 }
 function LegTabs({
   b,
@@ -1986,17 +2109,15 @@ function Summary({ b }: { b: Booking }) {
             {l.id === "outbound" ? "OUTBOUND" : "RETURN"}
           </span>
           <h3>
-            {station(l.train.from)}
+            {station(l.train.from, b.search)}
             <ArrowRight size={16} />
-            {station(l.train.to)}
+            {station(l.train.to, b.search)}
           </h3>
           <p>
             {prettyDate(l.train.date)} · {l.train.departure}
           </p>
           <small>
-            {l.train.name} ·{" "}
-            {classes.find((c) => c.id === l.classId)?.name ??
-              "Class to be selected"}
+            {l.train.name} · {className(l)}
           </small>
         </div>
       ))}
@@ -2017,7 +2138,7 @@ function Summary({ b }: { b: Booking }) {
         </span>
         {p.discount > 0 && (
           <span className="discount">
-            DEMO10 · 10% off <b>− {money(p.discount)}</b>
+            Voucher · 10% off <b>− {money(p.discount)}</b>
           </span>
         )}
       </div>

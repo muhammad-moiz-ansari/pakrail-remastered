@@ -106,7 +106,8 @@ export default function TravelCalendar({
     } else {
       setReviewing(false);
       setAnnouncement(
-        `Departure ${prettyDate(date)} selected. Choose your return date.`,
+        // D6 fix: screen readers only hear "Choose your return date" on a round trip.
+        `Departure ${prettyDate(date)} selected.${s.trip === "return" ? " Choose your return date." : " One way trip."}`,
       );
     }
   };
@@ -276,9 +277,12 @@ export default function TravelCalendar({
         {station(s.from, s)} <ArrowRight size={14} /> {station(s.to, s)}
         <span>
           Departure: {prettyDate(s.date)}
-          {s.returnDate
-            ? ` · Return: ${prettyDate(s.returnDate)}`
-            : " · Choose your return date"}
+          {/* D6 fix: only ask for a return date on a round trip. */}
+          {s.trip !== "return"
+            ? " · One way"
+            : s.returnDate
+              ? ` · Return: ${prettyDate(s.returnDate)}`
+              : " · Choose your return date"}
         </span>
       </div>
       <p className="sr-only" role="status" aria-live="polite">

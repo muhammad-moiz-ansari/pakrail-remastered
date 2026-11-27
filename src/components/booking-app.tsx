@@ -632,7 +632,8 @@ export default function BookingApp({
                         : `Step 1 of 2: trains from ${station(b.search.from, b.search)} to ${station(b.search.to, b.search)}.${editing ? "" : " You will choose your return train next."}`
                       : "Choose a departure that works for you. Sample schedules and fares are shown.",
                     "Compare the available options for your journey.",
-                    "Keep your group’s details together in one booking.",
+                    // D6 fix: restore the D5 privacy notice so testers do not enter real personal details.
+                    "Use fictional details in this prototype. Keep your group’s details together in one booking.",
                     "Review suggested places, including berth types and tiers. You can change or remove them.",
                     "Take a moment to check your journey and traveller details.",
                     "Test payment — no charge will be made.",

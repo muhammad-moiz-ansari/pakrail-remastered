@@ -493,32 +493,66 @@ export default function BookingApp({
     return () =>
       window.removeEventListener("railway:destination", selectDestination);
   }, [step, b?.search.from]);
+  // Step bar, also shown on the home page with Search as the current step.
+  const progressBar = () => (
+    <div className="progress-wrap">
+      <ol className="progress" aria-label="Booking progress">
+        {labels.map((name, i) => (
+          <li
+            key={name}
+            className={`${i === index ? "current" : ""} ${i < index ? "completed" : ""}`}
+            aria-current={i === index ? "step" : undefined}
+          >
+            <button
+              disabled={b?.status === "paid" || i > index || i === 7}
+              onClick={() => go(i)}
+            >
+              <span>
+                {i < index ? (
+                  <Check size={13} />
+                ) : (
+                  String(i + 1).padStart(2, "0")
+                )}
+              </span>
+              <b>{name}</b>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
   if (index === 0)
     return (
-      <div className="home-booking-widget">
-        {notice && (
-          <p className="destination-notice" role="status">
-            {notice}
-          </p>
-        )}
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-        {b ? (
-          <SearchForm
-            value={b.search}
-            onChange={updateSearch}
-            onSearch={search}
-            busy={busy}
-          />
-        ) : (
-          <div className="booking-loading" role="status">
-            Getting your journey ready…
+      <>
+        {progressBar()}
+        <main id="main-content" className="prototype-home rail-container">
+          <h1 className="sr-only">Book a train ticket</h1>
+          <div className="home-booking-widget">
+            {notice && (
+              <p className="destination-notice" role="status">
+                {notice}
+              </p>
+            )}
+            {error && (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            )}
+            {b ? (
+              <SearchForm
+                value={b.search}
+                onChange={updateSearch}
+                onSearch={search}
+                busy={busy}
+              />
+            ) : (
+              <div className="booking-loading" role="status">
+                Getting your journey ready…
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </main>
+      </>
     );
   if (!b)
     return (
@@ -555,33 +589,7 @@ export default function BookingApp({
   if (b.scenario === "empty") options = [];
   return (
     <>
-      {index > 0 && (
-        <div className="progress-wrap">
-          <ol className="progress" aria-label="Booking progress">
-            {labels.map((name, i) => (
-              <li
-                key={name}
-                className={`${i === index ? "current" : ""} ${i < index ? "completed" : ""}`}
-                aria-current={i === index ? "step" : undefined}
-              >
-                <button
-                  disabled={b.status === "paid" || i > index || i === 7}
-                  onClick={() => go(i)}
-                >
-                  <span>
-                    {i < index ? (
-                      <Check size={13} />
-                    ) : (
-                      String(i + 1).padStart(2, "0")
-                    )}
-                  </span>
-                  <b>{name}</b>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+      {index > 0 && progressBar()}
       <main id="main-content" className={`main ${index === 0 ? "home" : ""}`}>
         {notice && (
           <div className="alert info" role="status">

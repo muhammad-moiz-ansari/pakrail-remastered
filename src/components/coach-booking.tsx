@@ -2,10 +2,7 @@
 import { useMemo, useState } from "react";
 import { Check, Info } from "lucide-react";
 import {
-  coachLayouts,
   getLayout,
-  layoutTitle,
-  previewFares,
   sampleOccupancy,
   currentSampleServiceId,
   allCoachServices,
@@ -30,41 +27,6 @@ import {
 } from "@/lib/booking";
 import CoachMap, { AccommodationIcon } from "./coach-map";
 
-export function ReferenceLayoutBrowser() {
-  const [id, setId] = useState(coachLayouts[0].id);
-  const layout = getLayout(id)!;
-  return (
-    <details className="reference-layout-browser">
-      <summary>Explore coach layouts</summary>
-      <p className="fineprint">
-        Compare reference arrangements. Available coaches depend on your chosen
-        service. Preview prices are examples; your chosen journey’s fare may
-        differ.
-      </p>
-      <label>
-        Coach layout
-        <select
-          aria-label="Coach layout"
-          className="input"
-          value={id}
-          onChange={(e) => setId(e.target.value)}
-        >
-          {coachLayouts.map((l) => (
-            <option key={l.id} value={l.id}>
-              {layoutTitle(l)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <CoachMap
-        key={id}
-        layout={layout}
-        amount={previewFares[layout.id]}
-        state={(p) => sampleOccupancy(layout, p.id)}
-      />
-    </details>
-  );
-}
 export function CoachClassChoices({
   booking,
   leg,
@@ -173,9 +135,7 @@ export function CoachClassChoices({
                 )}
               </div>
               {!numbered && (
-                <p className="fineprint">
-                  Not bookable in this prototype.
-                </p>
+                <p className="fineprint">Not bookable in this prototype.</p>
               )}
               <button
                 className={`button full ${active ? "primary" : "secondary"}`}
@@ -185,9 +145,7 @@ export function CoachClassChoices({
                   onChange(
                     changeLeg(booking, { ...leg, classId: c.id, offer }),
                   );
-                  onNotice(
-                    "Class saved.",
-                  );
+                  onNotice("Class saved.");
                 }}
               >
                 {active ? (
@@ -203,7 +161,6 @@ export function CoachClassChoices({
           );
         })}
       </div>
-      <ReferenceLayoutBrowser />
     </>
   );
 }

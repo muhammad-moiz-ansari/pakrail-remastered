@@ -471,36 +471,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.reference-layout-browser {
-  margin: 24px 0;
-  padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface, #fffdf8);
-  min-width: 0;
-}
-.reference-layout-browser > summary {
-  font-weight: 750;
-  cursor: pointer;
-  padding: 5px;
-  min-height: 44px;
-}
-.reference-layout-browser > label {
-  display: block;
-  margin: 16px 0;
-  max-width: 100%;
-  font-size: 13px;
-}
-.reference-layout-browser select {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  margin-top: 8px;
-}
-.reference-layout-browser .verified-coach-map {
-  max-width: 800px;
-  margin: auto;
-}
 .class-icon .accommodation-icon {
   width: 30px;
   height: 30px;
@@ -531,9 +501,6 @@
   }
   .verified-booking-layout {
     gap: 16px;
-  }
-  .reference-layout-browser {
-    padding: 12px;
   }
   .verified-map-scroll {
     max-height: 620px;

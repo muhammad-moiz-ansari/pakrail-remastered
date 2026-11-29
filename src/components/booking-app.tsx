@@ -529,6 +529,8 @@ export default function BookingApp({
     );
   const totals = pricing(b);
   const leg = b.legs.find((l) => l.id === legId) ?? b.legs[0];
+  // The other journey on a round trip that still needs a class.
+  const otherLeg = b.legs.find((l) => l.id !== leg?.id && !l.classId);
   const active =
     b.passengers.find((p) => p.id === activePid) ?? b.passengers[0];
   const count = b.passengers.length;
@@ -603,7 +605,6 @@ export default function BookingApp({
         {index > 0 && index < 7 && (
           <div className="page-heading">
             <div>
-              <span className="eyebrow">YOUR JOURNEY, ONE STEP AT A TIME</span>
               <h1 ref={heading} tabIndex={-1}>
                 {
                   [
@@ -614,11 +615,14 @@ export default function BookingApp({
                         ? "Choose your return train"
                         : "Choose your outbound train"
                       : "Find your train",
-                    "A little comfort goes a long way.",
-                    "Who’s coming along?",
-                    "A place for everyone.",
-                    "Everything, just as you planned.",
-                    "One last stop before you go.",
+                    // D6 fix: name the journey whose class is being chosen.
+                    b.search.trip === "return"
+                      ? `Choose your ${legId} class`
+                      : "Choose your class",
+                    "Who’s travelling?",
+                    "Choose your seats",
+                    "Review your booking",
+                    "Payment",
                   ][index]
                 }
               </h1>
@@ -628,14 +632,18 @@ export default function BookingApp({
                     "",
                     b.search.trip === "return"
                       ? legId === "return"
-                        ? `Step 2 of 2: trains from ${station(b.search.to, b.search)} back to ${station(b.search.from, b.search)}. Sample schedules and fares are shown.`
+                        ? `Step 2 of 2: trains from ${station(b.search.to, b.search)} back to ${station(b.search.from, b.search)}.`
                         : `Step 1 of 2: trains from ${station(b.search.from, b.search)} to ${station(b.search.to, b.search)}.${editing ? "" : " You will choose your return train next."}`
-                      : "Choose a departure that works for you. Sample schedules and fares are shown.",
-                    "Compare the available options for your journey.",
+                      : "Sample schedules and fares.",
+                    b.search.trip === "return"
+                      ? legId === "return"
+                        ? `Step 2 of 2: class for your return train, ${station(b.search.to, b.search)} → ${station(b.search.from, b.search)}.`
+                        : `Step 1 of 2: class for your outbound train, ${station(b.search.from, b.search)} → ${station(b.search.to, b.search)}. You will choose your return class next.`
+                      : "",
                     // D6 fix: restore the D5 privacy notice so testers do not enter real personal details.
-                    "Use fictional details in this prototype. Keep your group’s details together in one booking.",
-                    "Review suggested places, including berth types and tiers. You can change or remove them.",
-                    "Take a moment to check your journey and traveller details.",
+                    "Use fictional details in this prototype.",
+                    "Seats are suggested for your group. Click a seat to change it.",
+                    "",
                     "Test payment — no charge will be made.",
                   ][index]
                 }
@@ -929,14 +937,6 @@ export default function BookingApp({
                   from={legId === "outbound" ? b.search.from : b.search.to}
                   to={legId === "outbound" ? b.search.to : b.search.from}
                 />
-                <div className="side-note">
-                  <ShieldCheck size={23} />
-                  <h3>Room for the whole group.</h3>
-                  <p>
-                    Your passenger count carries through your booking. Choose
-                    your class next, then we’ll help you find seats together.
-                  </p>
-                </div>
               </aside>
             </div>
           </>
@@ -969,30 +969,38 @@ export default function BookingApp({
                   <button className="text-button" onClick={() => go(1)}>
                     Change train
                   </button>
+                  {/* D6 fix: on a round trip the button leads to the other
+                      journey's class instead of only being disabled. */}
                   <button
                     className="button primary"
-                    disabled={!b.legs.every((l) => l.classId)}
+                    disabled={!leg.classId}
                     aria-describedby={
-                      b.legs.every((l) => l.classId)
-                        ? undefined
-                        : "class-continue-reason"
+                      leg.classId ? undefined : "class-continue-reason"
                     }
-                    onClick={() => go(3)}
+                    onClick={() => {
+                      if (otherLeg) {
+                        setLegId(otherLeg.id);
+                        setNotice(
+                          `${leg.id === "outbound" ? "Outbound" : "Return"} class saved. Now choose your ${otherLeg.id} class.`,
+                        );
+                        requestAnimationFrame(() => {
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                          heading.current?.focus({ preventScroll: true });
+                        });
+                      } else go(3);
+                    }}
                   >
-                    Continue to passengers <ArrowRight size={17} />
+                    {otherLeg
+                      ? `Choose ${otherLeg.id} class`
+                      : "Continue to passengers"}{" "}
+                    <ArrowRight size={17} />
                   </button>
                 </div>
-                {/* D6 change 2: say why Continue is disabled. */}
-                {!b.legs.every((l) => l.classId) && (
+                {!leg.classId && (
                   <p className="disabled-reason" id="class-continue-reason">
                     Choose a class
-                    {b.legs.length > 1
-                      ? ` for ${b.legs
-                          .filter((l) => !l.classId)
-                          .map((l) => l.id)
-                          .join(" and ")} journey`
-                      : ""}{" "}
-                    to continue.
+                    {b.legs.length > 1 ? ` for your ${leg.id} journey` : ""} to
+                    continue.
                   </p>
                 )}
               </>
@@ -1006,7 +1014,6 @@ export default function BookingApp({
                 <h2>
                   Your travellers <span>{count}</span>
                 </h2>
-                <span>1 seat per traveller</span>
               </div>
               {b.passengers.map((p, i) => (
                 <article className="panel passenger-card" key={p.id}>
@@ -1161,7 +1168,6 @@ export default function BookingApp({
                 </button>
               )}
               <div className="add-traveller">
-                <span>Add someone to the journey</span>
                 {(["adult", "child"] as const).map((type) => (
                   <button
                     key={type}
@@ -1182,9 +1188,7 @@ export default function BookingApp({
               </div>
               <article className="panel">
                 <h2>Booking contact</h2>
-                <p className="subtle">
-                  Add a contact for your booking summary. No email will be sent.
-                </p>
+                <p className="subtle">No email will be sent.</p>
                 <div className="form-row">
                   {(["name", "email"] as const).map((k) => (
                     <label key={k}>
@@ -1251,9 +1255,7 @@ export default function BookingApp({
                 </button>
               </article>
               <div className="action-row">
-                <span className="fineprint">
-                  <LockKeyhole size={14} /> For this booking summary
-                </span>
+                <span />
                 <button className="button primary" onClick={requirePassengers}>
                   Continue to seats <ArrowRight size={17} />
                 </button>
@@ -1506,10 +1508,7 @@ export default function BookingApp({
                   </div>
                 )}
                 <div className="action-row">
-                  <span className="fineprint">
-                    <ShieldCheck size={15} /> Suggested seats are editable, with
-                    no additional fee.
-                  </span>
+                  <span />
                   <button className="button primary" onClick={validateSeats}>
                     Review booking <ArrowRight size={17} />
                   </button>
@@ -1686,16 +1685,10 @@ export default function BookingApp({
                 <p>
                   {b.contact.name} · {b.contact.email}
                 </p>
-                <small className="subtle">
-                  No confirmation email will be sent.
-                </small>
               </article>
               {index === 5 ? (
                 <article className="panel">
                   <h3>Have a voucher?</h3>
-                  <p className="subtle">
-                    Enter your voucher code to check for a discount.
-                  </p>
                   <div className="voucher-row">
                     <input
                       className="input"
@@ -1790,14 +1783,6 @@ export default function BookingApp({
             </section>
             <aside>
               <Summary b={b} />
-              <div className="side-note">
-                <ShieldCheck size={23} />
-                <h3>Everything in one place.</h3>
-                <p>
-                  Your train, class, group and seats are saved as you move
-                  through your booking.
-                </p>
-              </div>
             </aside>
           </div>
         )}
@@ -2102,7 +2087,6 @@ function Summary({ b }: { b: Booking }) {
   const p = pricing(b);
   return (
     <div className="panel booking-summary">
-      <span className="eyebrow">ALL THE LITTLE DETAILS</span>
       <h2>Your journey</h2>
       {b.legs.map((l) => (
         <div className="summary-leg" key={l.id}>
@@ -2151,9 +2135,6 @@ function Summary({ b }: { b: Booking }) {
           </small>
         </span>
         <b>{money(p.total)}</b>
-      </div>
-      <div className="summary-foot">
-        <ShieldCheck size={15} /> Clear fare. No extra seat fees.
       </div>
     </div>
   );

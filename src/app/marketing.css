@@ -1676,3 +1676,36 @@ select,
     background: white;
   }
 }
+
+/* Prototype shell: plain header, home = search form, one-line footer. */
+.prototype-header {
+  height: 68px;
+}
+.prototype-header .rail-logo {
+  width: 44px;
+  height: 44px;
+}
+.prototype-home {
+  padding: 40px 0 70px;
+  min-height: calc(100vh - 140px);
+}
+.prototype-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  justify-content: space-between;
+  align-items: center;
+  width: min(1280px, calc(100% - 40px));
+  margin: auto;
+  padding: 18px 0 24px;
+  border-top: 1px solid var(--line, #ddd);
+  font-size: 13px;
+  color: var(--muted, #555);
+}
+.prototype-footer p {
+  margin: 0;
+}
+.prototype-footer a {
+  font-weight: 600;
+  text-decoration: underline;
+}

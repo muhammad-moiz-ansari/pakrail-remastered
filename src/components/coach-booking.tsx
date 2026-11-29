@@ -25,7 +25,6 @@ import {
   seatKey,
   seatLabel,
   unavailable,
-  allocationIsTogether,
   type Booking,
   type Leg,
 } from "@/lib/booking";
@@ -159,20 +158,6 @@ export function CoachClassChoices({
                   </li>
                 ))}
               </ul>
-              <p>
-                <b>
-                  {offer.mode === "berth"
-                    ? "Berth configuration"
-                    : "Seated configuration"}
-                </b>
-              </p>
-              <p className="fineprint">
-                {offer.coaches
-                  .map((coach) => `Coach ${coach.number}`)
-                  .join(", ")}{" "}
-                · {capacity} positions in this arrangement. Sample availability
-                is shown when choosing a place.
-              </p>
               <div className="class-price">
                 <b>
                   {offer.quote ? money(offer.quote.amount) : "Fare unavailable"}
@@ -189,8 +174,7 @@ export function CoachClassChoices({
               </div>
               {!numbered && (
                 <p className="fineprint">
-                  Sample price shown. Printed place numbers are needed before
-                  this coach can be reserved.
+                  Not bookable in this prototype.
                 </p>
               )}
               <button
@@ -202,7 +186,7 @@ export function CoachClassChoices({
                     changeLeg(booking, { ...leg, classId: c.id, offer }),
                   );
                   onNotice(
-                    "Class saved. Your previous places on this leg are released when you change class; your other leg and traveller details are retained.",
+                    "Class saved.",
                   );
                 }}
               >
@@ -219,10 +203,6 @@ export function CoachClassChoices({
           );
         })}
       </div>
-      <p className="fineprint">
-        <Info size={14} /> Layouts follow railway references. Services, fares
-        and availability shown here are samples; payment remains a test.
-      </p>
       <ReferenceLayoutBrowser />
     </>
   );
@@ -251,12 +231,7 @@ export default function VerifiedSeatSelection({
   return (
     <div className="verified-booking-layout">
       <section className="panel verified-group">
-        <span className="eyebrow">YOUR GROUP</span>
-        <h2>A place for everyone</h2>
-        <p className="subtle">
-          Choose a place on the map, then assign a passenger in its details.
-          Open a selected place to change or remove its assignment.
-        </p>
+        <h2>Your group</h2>
         {booking.passengers.map((p, i) => {
           const s = booking.assignments[seatKey(leg.id, p.id)];
           return (
@@ -280,29 +255,21 @@ export default function VerifiedSeatSelection({
               (p) => booking.assignments[seatKey(leg.id, p.id)],
             ).length
           }{" "}
-          of {booking.passengers.length} places selected · {leg.id}
+          of {booking.passengers.length} seats chosen
         </p>
         <button
           className="button secondary full"
           onClick={() => {
             onChange(recommend(booking));
-            onNotice(
-              "Places suggested for the remaining travellers, grouped by coach section where possible. Berth tiers may differ; review each assignment.",
-            );
+            onNotice("Seats suggested for the remaining travellers.");
           }}
         >
-          Suggest remaining places
+          Suggest remaining seats
         </button>
-        <p className="fineprint">
-          {allocationIsTogether(booking, leg.id)
-            ? "Your group is in one coach section; check each berth’s tier."
-            : "Your group may span bays. Review the type and tier for each traveller."}
-        </p>
       </section>
       <section className="panel verified-coach-panel">
         <div className="panel-heading">
           <div>
-            <span className="eyebrow">YOUR COACH</span>
             <h2>Coach {coach.number}</h2>
           </div>
           <span>{classes.find((c) => c.id === coach.classId)?.name}</span>
@@ -325,11 +292,6 @@ export default function VerifiedSeatSelection({
               </button>
             ))}
         </nav>
-        <p className="fineprint">
-          Showing only {offer.className} coaches for your {leg.id} journey.
-          Select a coach to choose a place.
-        </p>
-        <h3 className="coach-layout-name">{layoutTitle(layout)}</h3>
         <CoachMap
           key={`${leg.id}-${coach.id}`}
           layout={layout}
@@ -363,24 +325,18 @@ export default function VerifiedSeatSelection({
               person = booking.passengers.find((v) => v.id === pid);
             if (seat && person) {
               onChange(assignPlace(booking, leg.id, pid, seat));
-              onNotice(
-                `${p.label} assigned to ${person.name} on the ${leg.id} leg. Any previous assignment on this leg was released.`,
-              );
+              onNotice(`${p.label} assigned to ${person.name}.`);
             }
           }}
           onUnassign={(_, pid) => {
             onChange(removeSeat(booking, leg.id, pid));
-            onNotice(`Place assignment removed on the ${leg.id} leg.`);
+            onNotice(`Seat removed.`);
           }}
         />
       </section>
       <div className="coach-selection-help">
         <Info size={18} />
-        <p>
-          Occupancy and prices are sample data. Male, female and unspecified
-          examples show the available styles; they do not represent actual
-          passengers.
-        </p>
+        <p>Occupied seats (♂/♀) and prices are sample data, not real people.</p>
       </div>
     </div>
   );

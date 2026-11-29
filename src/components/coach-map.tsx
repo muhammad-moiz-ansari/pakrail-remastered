@@ -73,19 +73,23 @@ export function OccupancyMark({ gender }: { gender?: Occupancy["gender"] }) {
   );
 }
 export function CoachLegends({ layout }: { layout: CoachLayout }) {
+  // Prototype: only show the type legend when a coach mixes seat/berth types.
+  const types = [...new Set(layout.places.map((p) => p.type))];
   return (
     <div className="coach-legends">
-      <div>
-        <b>Accommodation</b>
-        <div className="legend-items">
-          {[...new Set(layout.places.map((p) => p.type))].map((type) => (
-            <span key={type}>
-              <AccommodationIcon type={type} />
-              {accommodationNames[type]}
-            </span>
-          ))}
+      {types.length > 1 && (
+        <div>
+          <b>Accommodation</b>
+          <div className="legend-items">
+            {types.map((type) => (
+              <span key={type}>
+                <AccommodationIcon type={type} />
+                {accommodationNames[type]}
+              </span>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <div>
         <b>Availability</b>
         <div className="legend-items">
@@ -97,7 +101,7 @@ export function CoachLegends({ layout }: { layout: CoachLayout }) {
             <i className="state-swatch selected">
               <Check size={12} />
             </i>
-            Selected by you · removable
+            Selected by you
           </span>
           <span>
             <i className="state-swatch male">♂</i>Occupied (male)
@@ -107,10 +111,6 @@ export function CoachLegends({ layout }: { layout: CoachLayout }) {
           </span>
           <span>
             <i className="state-swatch occupied">×</i>Occupied (unspecified)
-          </span>
-          <span>
-            <i className="state-swatch" />
-            Not checked · preview
           </span>
         </div>
       </div>
@@ -227,11 +227,12 @@ export default function CoachMap({
           <b>Reference note:</b> {layout.warning}
         </p>
       )}
-      <p className="coach-explanation">
-        {tiers
-          ? "Tier inset: upper, middle and lower berths in each labelled stack share a footprint. They are separated here for selection; they are not side-by-side beds on one floor."
-          : "Top-down schematic, not to scale. Printed labels and gaps follow the supplied reference."}
-      </p>
+      {tiers && (
+        <p className="coach-explanation">
+          Upper, middle and lower berths in each stack are shown side by side so
+          you can pick one.
+        </p>
+      )}
       <div className="view-tabs" aria-label="Coach display">
         <button
           className={view === "map" ? "active" : ""}
@@ -248,22 +249,6 @@ export default function CoachMap({
           Place list
         </button>
       </div>
-      <p className="fineprint">
-        {onAssign
-          ? "Choose a place, then assign a passenger. "
-          : "Layout preview. "}
-        Tap or focus a place for its type, tier and status.{" "}
-        {amount !== null
-          ? "Prices are full sample ticket fares; selection adds no surcharge."
-          : "A valid quote is required before booking."}
-      </p>
-      <p className="fineprint">
-        {view === "list"
-          ? "Place list: the same places and details in a text layout, useful for keyboard navigation, screen readers and small screens."
-          : "Use Place list for a text alternative to the coach map."}{" "}
-        Occupied male/female examples are illustrative sample data, not actual
-        passenger information.
-      </p>
       {view === "map" ? (
         <div
           className="verified-map-scroll"
@@ -328,14 +313,6 @@ export default function CoachMap({
       ) : (
         <div className="verified-place-list">{layout.places.map(tile)}</div>
       )}
-      <p className="fineprint">
-        {layout.places.length}{" "}
-        {layout.verification === "numbered"
-          ? "labelled places"
-          : "unnumbered positions"}{" "}
-        · schematic, not to scale.{" "}
-        {layout.mode === "berth" && "Full tier words appear in place details."}
-      </p>
       <dialog
         ref={dialog}
         className="seat-dialog verified-place-dialog"

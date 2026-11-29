@@ -13,11 +13,8 @@ export const travelClasses = [
     code: "EC",
     aliases: ["Economy", "Economy Seat", "Economy Berth"],
     description:
-      "Seated and sleeping configurations. Choose the accommodation offered by your service.",
-    benefits: [
-      "Seat and berth variants",
-      "Numbered accommodation where configured",
-    ],
+      "Basic seats or berths at the lowest fare.",
+    benefits: ["Lowest fare", "Numbered seats"],
   },
   {
     id: "standard",
@@ -25,8 +22,8 @@ export const travelClasses = [
     code: "ACL",
     aliases: ["AC Standard"],
     description:
-      "Air-conditioned travel, with coach arrangements that vary by service.",
-    benefits: ["Air-conditioned class", "Check the particular coach layout"],
+      "Air-conditioned seats.",
+    benefits: ["Air-conditioned"],
   },
   {
     id: "business",
@@ -34,8 +31,8 @@ export const travelClasses = [
     code: "ACLZ",
     aliases: ["Business", "AC Business"],
     description:
-      "A distinct air-conditioned class. The supplied coach has sleeping berths in lounges A–I.",
-    benefits: ["Air-conditioned class", "Numbered berth variant documented"],
+      "Air-conditioned sleeping berths in small lounges.",
+    benefits: ["Air-conditioned", "Sleeping berths"],
   },
   {
     id: "sleeper",
@@ -43,11 +40,8 @@ export const travelClasses = [
     code: "ACSL",
     aliases: ["AC Sleeper"],
     description:
-      "Sleeping accommodation. Cabin arrangement and service availability require the particular coach reference.",
-    benefits: [
-      "Air-conditioned sleeping class",
-      "Upper and lower berth variants",
-    ],
+      "Air-conditioned sleeping cabins.",
+    benefits: ["Air-conditioned", "Upper and lower berths"],
   },
   {
     id: "parlour",
@@ -55,8 +49,8 @@ export const travelClasses = [
     code: "PC",
     aliases: ["AC Parlour", "Parlour Car", "Parlor Car", "AC Parlor"],
     description:
-      "A separate premium class. The supplied rotating-seat arrangement has no printed numbering reference.",
-    benefits: ["Air-conditioned class", "Supplied rotating-seat arrangement"],
+      "Premium air-conditioned seats that can rotate.",
+    benefits: ["Air-conditioned", "Rotating seats"],
   },
 ];
 export function canonicalClass(value: string) {

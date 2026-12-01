@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Armchair,
+  TriangleAlert,
   Check,
   CheckCheck,
   ChevronDown,
@@ -107,6 +108,11 @@ export default function BookingApp({
   const [coach, setCoach] = useState("A");
   const [seatView, setSeatView] = useState("map");
   const [candidate, setCandidate] = useState<Seat | null>(null);
+  const [conflictAlert, setConflictAlert] = useState<{
+    name: string;
+    seat: Seat;
+  } | null>(null);
+  const conflictDialog = useRef<HTMLDialogElement>(null);
   const [voucher, setVoucher] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [undo, setUndo] = useState<Booking | null>(null);
@@ -252,6 +258,10 @@ export default function BookingApp({
       seatTrigger.current?.focus();
     }
   }, [candidate]);
+  useEffect(() => {
+    if (conflictAlert) conflictDialog.current?.showModal();
+    else if (conflictDialog.current?.open) conflictDialog.current.close();
+  }, [conflictAlert]);
   const ready = !!b;
   const focusedBookingHash = useRef(false);
   useEffect(() => {
@@ -417,11 +427,15 @@ export default function BookingApp({
       save({
         ...b,
         assignments,
+        // One-shot like the other test scenarios: fall back to Normal once it
+        // fires, so the dock badge clears and re-picking it re-arms the test.
+        scenario: "normal",
         conflictHandled: true,
         conflict: lost ? { legId: "outbound", seat: lost } : undefined,
       });
       setLegId("outbound");
       setActivePid(pid);
+      if (lost) setConflictAlert({ name: b.passengers[0].name, seat: lost });
       setError(
         `${b.passengers[0].name}’s outbound seat just became unavailable. Choose a replacement; your group’s other seats are retained.`,
       );
@@ -1608,6 +1622,46 @@ export default function BookingApp({
                 </>
               )}
             </dialog>
+            <dialog
+              ref={conflictDialog}
+              className="seat-dialog conflict-dialog"
+              role="alertdialog"
+              aria-labelledby="conflict-dialog-title"
+              aria-describedby="conflict-dialog-desc"
+              onCancel={(e) => {
+                e.preventDefault();
+                setConflictAlert(null);
+              }}
+            >
+              {conflictAlert && (
+                <>
+                  <span className="dialog-seat conflict-icon">
+                    <TriangleAlert size={44} />
+                  </span>
+                  <h2 id="conflict-dialog-title">
+                    Seat {seatLabel(conflictAlert.seat)} was just booked
+                  </h2>
+                  <p id="conflict-dialog-desc">
+                    Another passenger booked Coach {conflictAlert.seat.coach},
+                    seat {seatLabel(conflictAlert.seat)} moments before you
+                    continued. {conflictAlert.name} needs a new outbound seat.
+                  </p>
+                  <p className="fineprint">
+                    Your group’s other seats are still held. The taken seat is
+                    now marked as sold on the map.
+                  </p>
+                  <div className="action-row">
+                    <button
+                      className="button primary"
+                      autoFocus
+                      onClick={() => setConflictAlert(null)}
+                    >
+                      Choose another seat <ArrowRight size={17} />
+                    </button>
+                  </div>
+                </>
+              )}
+            </dialog>
           </>
         )}
         {(index === 5 || index === 6) && (
@@ -1987,7 +2041,7 @@ const scenarios: { id: Scenario; name: string; text: string }[] = [
   {
     id: "seat-conflict",
     name: "Seat conflict",
-    text: "On the seats step, press Review booking: the first traveller's outbound seat becomes unavailable. Choose a replacement; the group's other seats are kept. Triggers once per activation.",
+    text: "On the seats step, press Review booking: the first traveller's outbound seat becomes unavailable. Choose a replacement; the group's other seats are kept. Fires once, then returns to Normal; pick it again to repeat.",
   },
   {
     id: "payment-failure",

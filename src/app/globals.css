@@ -1879,6 +1879,13 @@ select {
   place-items: center;
   color: var(--green);
 }
+.conflict-dialog .conflict-icon {
+  background: #fef3f2;
+  color: var(--error);
+}
+.conflict-dialog .action-row {
+  margin-top: 20px;
+}
 .dialog-fare {
   display: flex;
   justify-content: space-between;
